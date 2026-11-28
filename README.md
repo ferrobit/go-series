@@ -1,18 +1,27 @@
-# go-series — append-only time series storage for Go
+<p align="center">
+  <img src="docs/logo.png" alt="go-series logo" width="460">
+</p>
+
+# go-series — time series storage for Go
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/ferrobit/go-series.svg)](https://pkg.go.dev/github.com/ferrobit/go-series)
+
+An embedded database for fixed-size records ordered by a 64-bit key: market ticks, candles,
+sensor samples, log events. A database is a folder of memory-mapped files. Reads and writes do
+not allocate, full files can be packed with S2 or zstd, and an optional journal survives crashes.
+
+- Records of any fixed-size Go struct, written and read as slices, without encoding.
+- Inserts and overwrites anywhere in the key range, not only appends.
+- Zero allocations in `Read`, `Write` and batches of raw files.
+- S2 or zstd packing of full files in the background, prefetch of the next files on reads.
+- Optional write-ahead journal with crash recovery.
+- A versioned format: `New` opens each database with the engine of its format.
 
 ## Installation
 ```sh
 go get github.com/ferrobit/go-series
 ```
-The import path is `github.com/ferrobit/go-series`, the package name is `series`.
-
-## Overview
-A database is a folder with `series.toml`, a lock file, an optional journal and data files of
-fixed-size records. The first 8 bytes of a record are its key (native `uint64`), records are kept
-sorted by key. Data files are memory-mapped; full files can be packed with S2 or zstd.
-Reads and writes do not allocate.
+The import path is `github.com/ferrobit/go-series`, the package name is `series`. Go 1.25+.
 
 ## Example
 ```go
@@ -47,24 +56,165 @@ func main() {
 	fmt.Println(count, target[:count], err)
 }
 ```
+Output:
+```
+2 [{1 1.5 1.4} {2 1.6 1.5}] <nil>
+```
+`freeFunc` is never `nil`: on an error it is an empty function, so `defer freeFunc()` may come
+before the error check.
 
-## Layout
+## Records and keys
+- A record is any fixed-size value without pointers. Its first 8 bytes are the key, a native
+  `uint64` (for example, a timestamp in microseconds). `Config.RecordSize` must equal the size
+  of the Go type; `MakeSlice` checks it on every call.
+- Keys in one `Write` must grow strictly. Key `0` and key `^uint64(0)` are reserved.
+- A record with an existing key replaces the stored one. Records may go before, between or after
+  the stored ones; an insert into the middle rewrites only the files it touches.
+- `Read(key, target)` fills `target` with the records whose keys are `>= key`, in key order, and
+  returns their count. Read the next page from the last key plus one.
+- `MakeSlice` views a `[]T` as bytes without copying; `MakeRawSlice(data, size)` wraps a byte
+  buffer of records.
+
+## API
+| Function or method | Description |
+|---|---|
+| `New(path, mode, config) (Database, FreeFunc, error)` | Creates or opens the database in folder `path`. |
+| `Write(source Slice) error` | Writes records, keys strictly growing. |
+| `Read(key uint64, target Slice) (int, error)` | Reads records with keys `>= key`. |
+| `NewBatch() (Batch, FreeFunc, error)` | A write buffer for many small writes. |
+| `WriteBatch(batch, source)`, `ReadBatch(batch, key, target)` | Write through a batch; read after flushing it. |
+| `Batch.Flush() error` | Writes the buffered records now. |
+| `Sync() error` | Flushes data files to disk (or checkpoints the journal). |
+| `Compact() error` | Merges runs of half-empty data files now; a background compactor does it on its own. |
+| `Check() error` | Verifies headers, record counts and key order of every file. |
+| `Status() (Status, error)` | Files, records, data, file and disk sizes, last change. Runs without blocking the database. |
+| `Config() Config` | The effective configuration. |
+| `Free()` | Flushes, stops the background work and unlocks the database. |
+| `DefaultConfig()`, `ValidateConfig(config)` | The recommended configuration and its check. |
+| `Benchmark(ctx, path, options, progressFunc)` | Measures file sizes and prefetch depths on this disk and returns the fastest configuration. |
+
+### Modes
+| Mode | Meaning |
+|---|---|
+| `ModeReadOnly`, `ModeWriteOnly`, `ModeReadWrite` | Access; writes to a read-only database and reads from a write-only one fail. |
+| `ModeCreate` | Creates the database if it does not exist (`RecordSize` is required). |
+| `ModeExclusive` | With `ModeCreate`: fails if the database exists. |
+| `ModeTruncate` | Removes all records on open. |
+
+### Configuration
+| Field | Default | Meaning |
+|---|---|---|
+| `RecordSize` | — | Size of one record in bytes. Stored; `0` on open takes the stored one. |
+| `FileSize` | 2 MiB | Size of one data file. Stored. |
+| `Compression` | `s2` | `none`, `s2` or `zstd` for full files. |
+| `CompressionLevel` | `fastest` | `fastest`, `default`, `better`, `best`. |
+| `CompressionDelay` | 5 s | A changed file is packed and stored after this delay. |
+| `CacheFiles` | 16 | Unpacked files kept in memory. |
+| `Prefetch` | auto (`-1`) | Files unpacked ahead of a sequential read; `0` is off. |
+| `BatchSize`, `BatchCount`, `BatchTimeout` | file size, —, 1 s | Limits of a batch: bytes, records, time before a background flush. |
+| `Journal`, `JournalSize` | `none`, 64 MiB | `sync` writes every change to a journal first; the journal is checkpointed at this size. |
+| `UUID`, `Provider`, `Symbol` | — | Identity and free-form labels stored in `series.toml`. |
+| `Log` | none | A `Logger` (`Debug`, `Error`, `Info`, `Warn`) for warnings and background errors. |
+
+## On disk
+```
+ticks/
+├── series.toml            format version, UUID, sizes, compression, journal
+├── series.lock            exclusive lock of the owner
+├── series.journal         write-ahead journal (Journal = sync)
+├── 00000000000000000001   data file: 32-byte header + records, named by its first key
+└── 00000000000000004097
+```
+Every data file and the journal carry the UUID of their database. A file of another database is
+skipped with a warning (read-only) or reset (writable). A crash may leave a stale record count:
+it is repaired when the database is opened for writing.
+
+## Format versions
 | Package | Purpose |
 |---|---|
 | `series` | Entry point. `New` reads `version` from `series.toml` and opens the database with the engine of that format. |
-| `series/types` | Interfaces and types shared by every format: `Database`, `Batch`, `Config`, `Mode`, `Slice`, `Status`, `UUID`, `Logger`. |
-| `series/latest` | Engine of the current format (`CurrentVersion`). |
-| `series/v<N>` | Frozen engine of an older format, added when the format changes. |
+| `series/types` | What every format shares: `Database`, `Batch`, `Config`, `Mode`, `Slice`, `Status`, `UUID`, `Logger`. |
+| `series/latest` | The engine of the current format (`CurrentVersion`). New databases are created here. |
+| `series/v<N>` | A frozen engine of an older format, added when the format changes. |
 
-A database of a format without an engine is refused; it has to be created again.
+When the format changes, `latest` is copied to `v<N>` and frozen, and `New` routes version `N`
+there; then the format changes in `latest`. A database of a format without an engine is
+refused, so it has to be created again.
 
-## Development
-```sh
-make test     # vet and tests with coverage
-make race     # tests with the race detector
-make stress   # long stress test on /dev/shm (STRESS_DURATION=24h)
-make profile  # CPU profile of a benchmark (PROFILE_BENCH=Packed_Huge)
-```
+## Concurrency
+- One owner at a time: `New` takes an exclusive lock on `series.lock`; a second `New` on the same
+  folder fails, in this process or another one.
+- Inside the owner a `Database` is safe for concurrent use: reads run in parallel, writes are
+  serialized. A `Batch` is safe for concurrent use as well.
+- A background goroutine stores packed files and merges half-empty ones; `Free` stops it.
+
+## Performance
+Records of 24 bytes (`uint64` key and two `float64`), sequential keys, a database of 64 files.
+`make bench` runs the benchmarks of `latest`. Results on a cloud VM with 4 vCPU (Intel Xeon,
+2.1 GHz), Linux, Go 1.27.4:
+
+| Scenario | Benchmark | Time per call | Records per second | Allocations |
+|---|---|---:|---:|---:|
+| Write 1 record | `Write_Small` | 131 ns | 7.6 M | 0 |
+| Write 64 records | `Write_Medium` | 1.5 µs | 42 M | 0 |
+| Write 4096 records | `Write_Large` | 80 µs | 51 M | 0 |
+| Write 65536 records | `Write_Huge` | 1.4 ms | 47 M | 6 |
+| The same with S2 (ratio 2.5) | `WriteS2_Huge` | 3.5 ms | 19 M | 15 |
+| The same with zstd (ratio 3.3) | `WritePacked_Huge` | 6.5 ms | 10 M | 15 |
+| Write 1 record through a batch | `Batch_Small` | 76 ns | 13 M | 0 |
+| Write 1 record with `Journal = sync` | `WriteJournal_Small` | 157 µs | 6.4 k | 0 |
+| Read 1 record | `Read_Small` | 92 ns | 11 M | 0 |
+| Read 64 records | `Read_Medium` | 332 ns | 193 M | 0 |
+| Read 4096 records | `Read_Large` | 6.0 µs | 680 M | 0 |
+| Read 65536 records | `Read_Huge` | 186 µs | 353 M | 0 |
+| The same from S2 files (ratio 2.9) | `ReadS2_Huge` | 1.5 ms | 45 M | 11 |
+| The same from zstd files (ratio 4.8) | `ReadPacked_Huge` | 5.5 ms | 12 M | 13 |
+
+What follows from the numbers:
+- Raw files read at memory speed; S2 costs about 8 times and zstd about 30 times more on reads,
+  in exchange for 2.5–5 times less disk.
+- Write records in groups or through a batch: one record per call is about 6 times slower per
+  record than 64.
+- A synchronous journal is bound by `fsync` of the disk, not by the library.
+
+`Benchmark` (and `make profile`) finds the best `FileSize` and `Prefetch` for a given disk.
+
+## Limitations
+- Fixed record size per database; keys are unique `uint64` values.
+- One process owns a database at a time; there are no shared readers across processes.
+- Little-endian data files: a database moved between machines of different byte order is not
+  readable.
+- Linux is the main platform. Windows and other Unix systems build; their file locking and
+  `fsync` paths are in `platform_*.go`.
+
+## Contents
+- `series.go`, `types.go` — the facade: `New` and the public names.
+- `types/` — interfaces and types shared by every format.
+- `latest/` — the engine: `database.go` (open, files, headers), `write.go`, `read.go`,
+  `batch.go`, `storage.go` (packing and cache), `prefetch.go`, `compact.go`, `journal.go`,
+  `check.go`, `status.go`, `sync.go`, `benchmark.go`, `platform_*.go`.
+- `latest/database_test.go`, `latest/stress_test.go` — tests and benchmarks.
+- `docs/logo.svg`, `docs/logo.png`, `docs/social-preview.svg`, `docs/social-preview.png` — the
+  logo and the GitHub social preview (SVG sources and PNG renderings).
+
+## Building and testing
+- `make test` — `go vet` and tests with coverage.
+- `make race` — tests with the race detector.
+- `make stress` — a long randomized test against a model, on `/dev/shm` by default
+  (`STRESS_DURATION=24h`, `STRESS_DIR`).
+- `make bench` — the benchmarks of `latest`.
+- `make profile` — a CPU and memory profile of one benchmark (`PROFILE_BENCH=Packed_Huge`).
+- `make clean` — removes the profiles.
 
 ## License
-MIT, see [LICENSE.md](LICENSE.md).
+go-series is free software distributed under the [MIT License](LICENSE.md), one of the most
+permissive open source licenses. In short:
+- **You may** use, copy, modify, merge, publish, distribute, sublicense and sell the software,
+  in open source and in closed-source commercial products alike.
+- **You must** keep the copyright notice and the license text in all copies or substantial
+  portions of the software.
+- **No warranty:** the software is provided "as is", and the authors are not liable for any
+  claim or damages arising from its use.
+
+This summary is for convenience only; the full text in [LICENSE.md](LICENSE.md) is what applies.
+SPDX identifier: `MIT`.

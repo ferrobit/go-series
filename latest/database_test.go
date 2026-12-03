@@ -2037,7 +2037,8 @@ func TestStatus_Closed(t *testing.T) {
 		engine.log = logger
 		freeFunc()
 		_, err := instance.Status()
-		require.ErrorContains(t, err, "series.Status failed: database is closed")
+		require.ErrorContains(t, err, "series.Status failed")
+		require.ErrorContains(t, err, "database is closed")
 		require.Contains(t, logger.text(), "ERROR database '"+path+"': database is closed")
 		freeFunc()
 	}

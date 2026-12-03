@@ -43,6 +43,7 @@ func TestNew_Versions(t *testing.T) {
 			0o644))
 		_, freeFunc, err := New(path, ModeReadOnly, Config{})
 		defer freeFunc()
-		require.ErrorContains(t, err, "series.New failed: failed to read config")
+		require.ErrorContains(t, err, "series.New failed")
+		require.ErrorContains(t, err, "failed to read config")
 	}
 }

@@ -4,7 +4,10 @@
 
 # go-series — time series storage for Go
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/ferrobit/go-series.svg)](https://pkg.go.dev/github.com/ferrobit/go-series)
+[![Go Reference][badge]][reference]
+
+[badge]: https://pkg.go.dev/badge/github.com/ferrobit/go-series.svg
+[reference]: https://pkg.go.dev/github.com/ferrobit/go-series
 
 An embedded database for fixed-size records ordered by a 64-bit key: market ticks, candles,
 sensor samples, log events. A database is a folder of memory-mapped files. Reads and writes do
@@ -78,25 +81,28 @@ before the error check.
 ## API
 | Function or method | Description |
 |---|---|
-| `New(path, mode, config) (Database, FreeFunc, error)` | Creates or opens the database in folder `path`. |
+| `New(path, mode, config) (Database, FreeFunc, error)` | Creates or opens a database folder. |
 | `Write(source Slice) error` | Writes records, keys strictly growing. |
 | `Read(key uint64, target Slice) (int, error)` | Reads records with keys `>= key`. |
 | `NewBatch() (Batch, FreeFunc, error)` | A write buffer for many small writes. |
-| `WriteBatch(batch, source)`, `ReadBatch(batch, key, target)` | Write through a batch; read after flushing it. |
+| `WriteBatch(batch, source)` | Writes through a batch. |
+| `ReadBatch(batch, key, target)` | Reads after flushing the batch. |
 | `Batch.Flush() error` | Writes the buffered records now. |
 | `Sync() error` | Flushes data files to disk (or checkpoints the journal). |
-| `Compact() error` | Merges runs of half-empty data files now; a background compactor does it on its own. |
+| `Compact() error` | Merges runs of half-empty data files now; also done in the background. |
 | `Check() error` | Verifies headers, record counts and key order of every file. |
-| `Status() (Status, error)` | Files, records, data, file and disk sizes, last change. Runs without blocking the database. |
+| `Status() (Status, error)` | Files, records, data/file/disk sizes, last change. Never blocks. |
 | `Config() Config` | The effective configuration. |
 | `Free()` | Flushes, stops the background work and unlocks the database. |
 | `DefaultConfig()`, `ValidateConfig(config)` | The recommended configuration and its check. |
-| `Benchmark(ctx, path, options, progressFunc)` | Measures file sizes and prefetch depths on this disk and returns the fastest configuration. |
+| `Benchmark(ctx, path, options, progressFunc)` | Picks the fastest configuration for this disk. |
 
 ### Modes
 | Mode | Meaning |
 |---|---|
-| `ModeReadOnly`, `ModeWriteOnly`, `ModeReadWrite` | Access; writes to a read-only database and reads from a write-only one fail. |
+| `ModeReadOnly` | Reads only; a write fails. |
+| `ModeWriteOnly` | Writes only; a read fails. |
+| `ModeReadWrite` | Reads and writes. |
 | `ModeCreate` | Creates the database if it does not exist (`RecordSize` is required). |
 | `ModeExclusive` | With `ModeCreate`: fails if the database exists. |
 | `ModeTruncate` | Removes all records on open. |
@@ -111,8 +117,11 @@ before the error check.
 | `CompressionDelay` | 5 s | A changed file is packed and stored after this delay. |
 | `CacheFiles` | 16 | Unpacked files kept in memory. |
 | `Prefetch` | auto (`-1`) | Files unpacked ahead of a sequential read; `0` is off. |
-| `BatchSize`, `BatchCount`, `BatchTimeout` | file size, —, 1 s | Limits of a batch: bytes, records, time before a background flush. |
-| `Journal`, `JournalSize` | `none`, 64 MiB | `sync` writes every change to a journal first; the journal is checkpointed at this size. |
+| `BatchSize` | file size | Bytes in a batch before a background flush. |
+| `BatchCount` | — | Records in a batch before a background flush. |
+| `BatchTimeout` | 1 s | Time of a batch before a background flush. |
+| `Journal` | `none` | `sync` writes every change to a journal first. |
+| `JournalSize` | 64 MiB | The journal is checkpointed at this size. |
 | `UUID`, `Provider`, `Symbol` | — | Identity and free-form labels stored in `series.toml`. |
 | `Log` | none | A `Logger` (`Debug`, `Error`, `Info`, `Warn`) for warnings and background errors. |
 
@@ -130,12 +139,13 @@ skipped with a warning (read-only) or reset (writable). A crash may leave a stal
 it is repaired when the database is opened for writing.
 
 ## Format versions
-| Package | Purpose |
-|---|---|
-| `series` | Entry point. `New` reads `version` from `series.toml` and opens the database with the engine of that format. |
-| `series/types` | What every format shares: `Database`, `Batch`, `Config`, `Mode`, `Slice`, `Status`, `UUID`, `Logger`. |
-| `series/latest` | The engine of the current format (`CurrentVersion`). New databases are created here. |
-| `series/v<N>` | A frozen engine of an older format, added when the format changes. |
+- `series`: Entry point. `New` reads `version` from `series.toml` and opens the database with the
+  engine of that format.
+- `series/types`: What every format shares: `Database`, `Batch`, `Config`, `Mode`, `Slice`,
+  `Status`, `UUID`, `Logger`.
+- `series/latest`: The engine of the current format (`CurrentVersion`). New databases are created
+  here.
+- `series/v<N>`: A frozen engine of an older format, added when the format changes.
 
 When the format changes, `latest` is copied to `v<N>` and frozen, and `New` routes version `N`
 there; then the format changes in `latest`. A database of a format without an engine is

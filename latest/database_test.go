@@ -511,6 +511,11 @@ func BenchmarkReadFilterPacked_Huge(b *testing.B) {
 	benchmarkRead(b, 65536, Config{Compression: CompressionZstd, Filter: FilterColumns})
 }
 
+func BenchmarkReadFilterMisa77_Huge(b *testing.B) {
+	benchmarkRead(b, 65536, Config{Compression: CompressionMisa77EC,
+		CompressionLevel: LevelFastest, Filter: FilterKeyColumn})
+}
+
 func BenchmarkReadFilterS2_Huge(b *testing.B) {
 	benchmarkRead(b, 65536, Config{Compression: CompressionS2, Filter: FilterColumns})
 }
@@ -1093,6 +1098,94 @@ func TestCompression_Modes(t *testing.T) {
 	}
 }
 
+func TestCompression_Misa77(t *testing.T) {
+	require.Equal(t, CompressionMisa77EC, DefaultCompression())
+	require.Equal(t, LevelBest, DefaultLevel(CompressionDefault))
+	require.Equal(t, LevelBest, DefaultLevel(CompressionMisa77))
+	require.Equal(t, LevelFastest, DefaultLevel(CompressionZstd))
+	require.Equal(t, []int{1, 3, 5, 6, 6}, []int{misa77Level(CompressionMisa77, LevelFastest),
+		misa77Level(CompressionMisa77, LevelDefault), misa77Level(CompressionMisa77, LevelBetter),
+		misa77Level(CompressionMisa77, LevelBest), misa77Level(CompressionMisa77, "")})
+	require.Equal(t, []int{11, 12, 13, 13}, []int{misa77Level(CompressionMisa77EC, LevelFastest),
+		misa77Level(CompressionMisa77EC, LevelBetter), misa77Level(CompressionMisa77EC, LevelBest),
+		misa77Level(CompressionMisa77EC, "")})
+	path := t.TempDir()
+	magics := func() map[uint64]int {
+		result := map[uint64]int{}
+		for _, name := range dataNames(t, path) {
+			data, err := os.ReadFile(filepath.Join(path, name))
+			require.NoError(t, err)
+			result[binary.NativeEndian.Uint64(data)]++
+		}
+		return result
+	}
+	walk, ticks := makeTickWalk(), make([]testTick, 3000)
+	for index := range ticks {
+		ticks[index] = walk.next()
+	}
+	{
+		database, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize,
+			FileSize: 500 * QuoteSize, Filter: FilterKeyColumn, CacheFiles: 2})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, CompressionMisa77EC, database.Config().Compression)
+		require.Equal(t, LevelBest, database.Config().CompressionLevel)
+		require.NoError(t, database.Write(MakeSlice(ticks[:2000])))
+		require.NoError(t, database.Sync())
+		require.Equal(t, map[uint64]int{Misa77Magic: len(dataNames(t, path))}, magics())
+		require.Equal(t, ticks[:2000], readAll(t, database))
+		freeFunc()
+	}
+	{
+		database, freeFunc, err := New(path, ModeReadWrite, Config{Compression: CompressionS2})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, LevelBest, database.Config().CompressionLevel)
+		require.NoError(t, database.Write(MakeSlice(ticks[2000:])))
+		require.NoError(t, database.Sync())
+		require.Len(t, magics(), 2)
+		require.Equal(t, ticks, readAll(t, database))
+		freeFunc()
+	}
+	{
+		database, freeFunc, err := New(path, ModeReadOnly, Config{CacheFiles: 8, Prefetch: 3})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, ticks, readAll(t, database))
+		require.NoError(t, database.Check())
+		freeFunc()
+	}
+	{
+		name := ""
+		for _, entry := range dataNames(t, path) {
+			data, err := os.ReadFile(filepath.Join(path, entry))
+			require.NoError(t, err)
+			if binary.NativeEndian.Uint64(data) == Misa77Magic {
+				name = filepath.Join(path, entry)
+			}
+		}
+		require.NotEmpty(t, name)
+		data, err := os.ReadFile(name)
+		require.NoError(t, err)
+		broken := slices.Clone(data)
+		for index := HeaderSize + 16; index < len(broken); index += 5 {
+			broken[index] ^= 0x5a
+		}
+		require.NoError(t, os.WriteFile(name, broken, 0o644))
+		reader, freeFunc, err := New(path, ModeReadOnly, Config{RecordSize: QuoteSize})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Error(t, reader.Check())
+		freeFunc()
+		require.NoError(t, os.WriteFile(name, data[:HeaderSize+4], 0o644))
+		reader, freeFunc, err = New(path, ModeReadOnly, Config{RecordSize: QuoteSize})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.ErrorContains(t, reader.Check(), "too short")
+		freeFunc()
+	}
+}
+
 func TestCompression_S2(t *testing.T) {
 	path := t.TempDir()
 	config := Config{RecordSize: QuoteSize, FileSize: 64 * QuoteSize, Compression: CompressionS2,
@@ -1226,7 +1319,8 @@ func TestFilter_Database(t *testing.T) {
 	for index := range ticks {
 		ticks[index] = walk.next()
 	}
-	for _, compression := range []string{CompressionZstd, CompressionS2, CompressionNone} {
+	for _, compression := range []string{CompressionZstd, CompressionS2, CompressionMisa77,
+		CompressionMisa77EC, CompressionNone} {
 		sizes := map[int]int64{}
 		for _, filter := range Filters() {
 			path := t.TempDir()
@@ -1371,16 +1465,21 @@ func TestFilter_Layout(t *testing.T) {
 	}
 	walk := makeTickWalk()
 	for _, filter := range Filters()[1:] {
-		for fields := 1; fields <= 8; fields++ {
+		for fields := 1; fields <= 12; fields++ {
 			for _, count := range []int{0, 1, 2, 7, 100} {
 				source := make([]uint64, fields*count)
 				for index := range source {
 					source[index] = walk.random() >> (walk.random() % 64)
 				}
 				encoded, decoded := make([]uint64, len(source)), make([]uint64, len(source))
+				std, back := make([]uint64, len(source)), make([]uint64, len(source))
 				encodeFilter(filter, fields, MakeSlice(source).Data(), MakeSlice(encoded).Data())
 				decodeFilter(filter, fields, MakeSlice(encoded).Data(), MakeSlice(decoded).Data())
 				require.Equal(t, source, decoded)
+				encodeFilterGo(filter, fields, MakeSlice(source).Data(), MakeSlice(std).Data())
+				decodeFilterGo(filter, fields, MakeSlice(std).Data(), MakeSlice(back).Data())
+				require.Equal(t, std, encoded)
+				require.Equal(t, source, back)
 			}
 		}
 	}
@@ -1599,13 +1698,17 @@ func TestLevels_Codecs(t *testing.T) {
 	require.Equal(t, []string{LevelFastest, LevelBetter, LevelBest}, Levels(CompressionS2))
 	require.Equal(t, []string{LevelFastest, LevelDefault, LevelBetter, LevelBest},
 		Levels(CompressionZstd))
-	require.Equal(t, Levels(CompressionS2), Levels(CompressionDefault))
+	require.Equal(t, []string{LevelFastest, LevelDefault, LevelBetter, LevelBest},
+		Levels(CompressionMisa77))
+	require.Equal(t, []string{LevelFastest, LevelBetter, LevelBest}, Levels(CompressionMisa77EC))
+	require.Equal(t, Levels(DefaultCompression()), Levels(CompressionDefault))
 	require.Empty(t, Levels(CompressionNone))
 	walk, ticks := makeTickWalk(), make([]testTick, 3000)
 	for index := range ticks {
 		ticks[index] = walk.next()
 	}
-	for _, compression := range []string{CompressionS2, CompressionZstd} {
+	for _, compression := range []string{CompressionS2, CompressionZstd, CompressionMisa77,
+		CompressionMisa77EC} {
 		sizes := []int64{}
 		for _, level := range Levels(compression) {
 			path := t.TempDir()
@@ -1654,10 +1757,10 @@ func TestNew_Config(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, Config{Version: CurrentVersion, UUID: database.Config().UUID,
 			FileSize: DefaultFileSize, RecordSize: QuoteSize, BatchSize: DefaultFileSize,
-			BatchTimeout: DefaultTimeout, Compression: CompressionS2,
-			CompressionLevel: LevelFastest, CompressionDelay: DefaultCompressionDelay,
-			CacheFiles: DefaultCacheFiles, Journal: JournalNone,
-			JournalSize: DefaultJournalSize}, database.Config())
+			BatchTimeout: DefaultTimeout, Compression: DefaultCompression(),
+			CompressionLevel: DefaultLevel(CompressionDefault),
+			CompressionDelay: DefaultCompressionDelay, CacheFiles: DefaultCacheFiles,
+			Journal: JournalNone, JournalSize: DefaultJournalSize}, database.Config())
 		require.FileExists(t, filepath.Join(path, ConfigName))
 		_, freeFunc, err = New(path, modeNew, Config{RecordSize: QuoteSize})
 		defer freeFunc()
@@ -1932,7 +2035,8 @@ func TestNew_Mode(t *testing.T) {
 func TestNew_Prefetch(t *testing.T) {
 	auto := min(runtime.NumCPU(), PrefetchS2, DefaultCacheFiles/2)
 	expected := map[string]int{"": auto, CompressionDefault: auto, CompressionNone: PrefetchNone,
-		CompressionS2: auto, CompressionZstd: PrefetchZstd}
+		CompressionS2: auto, CompressionZstd: PrefetchZstd, CompressionMisa77: auto,
+		CompressionMisa77EC: auto}
 	for compression, prefetch := range expected {
 		database, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
 			Compression: compression, Prefetch: PrefetchAuto})
@@ -1948,7 +2052,7 @@ func TestNew_Prefetch(t *testing.T) {
 		defer freeFunc()
 		require.NoError(t, err)
 		require.Equal(t, result, database.Config().Prefetch)
-		require.Equal(t, CompressionS2, database.Config().Compression)
+		require.Equal(t, DefaultCompression(), database.Config().Compression)
 		freeFunc()
 	}
 	{
@@ -2453,7 +2557,8 @@ func TestSync_Files(t *testing.T) {
 func TestValidateConfig_Values(t *testing.T) {
 	require.NoError(t, ValidateConfig(DefaultConfig()))
 	require.NoError(t, ValidateConfig(Config{}))
-	require.Equal(t, CompressionS2, DefaultConfig().Compression)
+	require.Equal(t, CompressionMisa77EC, DefaultConfig().Compression)
+	require.Equal(t, LevelBest, DefaultConfig().CompressionLevel)
 	require.Equal(t, PrefetchAuto, DefaultConfig().Prefetch)
 	require.Error(t, ValidateConfig(Config{FileSize: -1}))
 	require.Error(t, ValidateConfig(Config{Prefetch: -2}))

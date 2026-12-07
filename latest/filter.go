@@ -61,8 +61,9 @@ func makeFields(data []byte) []uint64 {
 }
 
 // NOTE: The differences wrap around as unsigned integers, so a float64 field is restored bit
-// for bit; close prices differ in the low bits only and give small numbers.
-func encodeFilter(filter, fields int, source, target []byte) {
+// for bit; close prices differ in the low bits only and give small numbers. Builds without cgo
+// use these Go filters; with cgo filter.c does the same about twice as fast.
+func encodeFilterGo(filter, fields int, source, target []byte) {
 	values, result := makeFields(source), makeFields(target)
 	count := len(values) / fields
 	switch filter {
@@ -94,7 +95,7 @@ func encodeFilter(filter, fields int, source, target []byte) {
 	}
 }
 
-func decodeFilter(filter, fields int, source, target []byte) {
+func decodeFilterGo(filter, fields int, source, target []byte) {
 	values, result := makeFields(source), makeFields(target)
 	count := len(values) / fields
 	switch filter {

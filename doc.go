@@ -1,7 +1,7 @@
 // Package series is an embedded database for fixed-size records ordered by a 64-bit key:
 // market ticks, candles, sensor samples, log events. A database is a folder of memory-mapped
-// files. Reads and writes do not allocate, full files can be packed with S2 or zstd in the
-// background, and an optional journal survives crashes.
+// files. Reads and writes do not allocate, full files can be packed with misa77, S2 or zstd in
+// the background, and an optional journal survives crashes.
 //
 // # Opening a database
 //
@@ -38,19 +38,23 @@
 //
 // # Compression
 //
-// Full data files are packed in the background with S2 or zstd ([Config.Compression]). Each
-// codec has its own levels, from the fastest to the smallest ([Levels]):
+// Full data files are packed in the background ([Config.Compression]) with misa77ec, misa77, S2
+// or zstd. Each codec has its own levels, from the fastest to the smallest ([Levels]):
 //
+//   - misa77ec: fastest, better, best, misa77 levels 11, 12 and 13 (LZ and Huffman codes);
+//   - misa77: fastest, default, better, best, misa77 levels 1, 3, 5 and 6 (pure LZ);
 //   - s2: fastest, better, best;
 //   - zstd: fastest, default, better, best, about zstd levels 1, 3, 7 and 11.
 //
-// An empty [Config.CompressionLevel] means [LevelFastest] for both codecs.
+// The default codec is misa77ec at [LevelBest]. An empty [Config.CompressionLevel] means
+// [LevelBest] for misa77 and misa77ec and [LevelFastest] for S2 and zstd.
 //
-// Unpacking does not depend on the level: on real market ticks S2 read 1.2–1.8 GB/s and zstd
-// 0.8–1.4 GB/s at every level. Packing does: best of S2 wrote 12–18 times slower than its
-// fastest level, best of zstd about three times slower than its default. With filter 1 the
-// ticks packed 4.3 times smaller (s2 fastest) up to 7.8 times (zstd best). The README of the
-// module has the whole table.
+// misa77 (C++, MIT license) is built in with cgo; without cgo the default codec is S2 and a
+// data file packed with misa77 cannot be read. It packs slowly and unpacks fastest: on 2 MB
+// pages of real market ticks misa77ec at its best level packed 11 times smaller at 10 GB/s
+// of unpacking, misa77 at its best level 7.4 times smaller at 18 GB/s, while S2 read
+// 1.2–1.8 GB/s and zstd 0.8–1.4 GB/s. Its best levels pack about 2–3 MB/s. The README of the
+// module has the whole table and the report of the measurements.
 //
 // # Filters
 //

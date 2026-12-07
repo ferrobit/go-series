@@ -109,11 +109,12 @@ func BenchmarkFileSizes() []int {
 		4 * DefaultFileSize}
 }
 
-// DefaultConfig returns the recommended configuration: 2 MiB files, S2 at its fastest level, no
-// journal, automatic prefetch. Set RecordSize before creating a database.
+// DefaultConfig returns the recommended configuration: 2 MiB files, the default codec at its
+// default level (misa77ec at its best level, S2 at its fastest without cgo), no journal,
+// automatic prefetch. Set RecordSize before creating a database.
 func DefaultConfig() Config {
 	return Config{Version: CurrentVersion, FileSize: DefaultFileSize, BatchTimeout: DefaultTimeout,
-		Compression: CompressionS2, CompressionLevel: LevelFastest,
+		Compression: DefaultCompression(), CompressionLevel: DefaultLevel(CompressionDefault),
 		CompressionDelay: DefaultCompressionDelay, CacheFiles: DefaultCacheFiles,
 		Journal: JournalNone, JournalSize: DefaultJournalSize, Prefetch: PrefetchAuto}
 }

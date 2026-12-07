@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"unsafe"
 
 	"github.com/BurntSushi/toml"
+	"github.com/ferrobit/go-series/internal/misa77"
 )
 
 type database struct {
@@ -155,8 +157,6 @@ func applyCompression(target *Config, source Config) error {
 	}
 	if source.CompressionLevel != "" {
 		target.CompressionLevel = source.CompressionLevel
-	} else if target.CompressionLevel == "" {
-		target.CompressionLevel = LevelFastest
 	}
 	if source.CompressionDelay > 0 {
 		target.CompressionDelay = source.CompressionDelay
@@ -169,15 +169,20 @@ func applyCompression(target *Config, source Config) error {
 		target.CacheFiles = DefaultCacheFiles
 	}
 	if target.Compression == CompressionDefault {
-		target.Compression = CompressionS2
+		target.Compression = DefaultCompression()
+	}
+	if target.CompressionLevel == "" {
+		target.CompressionLevel = DefaultLevel(target.Compression)
 	}
 	if target.Compression == CompressionS2 && target.CompressionLevel == LevelDefault {
 		// NOTE: The default of S2 is its fastest level, older configs may name it so.
 		target.CompressionLevel = LevelFastest
 	}
-	if target.Compression != CompressionNone && target.Compression != CompressionZstd &&
-		target.Compression != CompressionS2 {
+	if !slices.Contains(Compressions(), target.Compression) {
 		return fmt.Errorf("unsupported compression '%v'", target.Compression)
+	} else if !misa77.Available && (target.Compression == CompressionMisa77 ||
+		target.Compression == CompressionMisa77EC) {
+		return fmt.Errorf("compression '%v' needs cgo", target.Compression)
 	} else if err := checkLevel(target.Compression, target.CompressionLevel); err != nil {
 		return fmt.Errorf("failed to check compression level: %w", err)
 	}

@@ -55,8 +55,16 @@ const (
 	BenchmarkPhaseFill = latest.BenchmarkPhaseFill
 	// BenchmarkPhaseMeasure is the phase of a step that measures reads.
 	BenchmarkPhaseMeasure = latest.BenchmarkPhaseMeasure
-	// CompressionDefault is the default codec, the same as CompressionS2.
+	// CompressionDefault is the default codec: CompressionMisa77EC at LevelBest when misa77 is
+	// built in (cgo), CompressionS2 at LevelFastest without cgo.
 	CompressionDefault = latest.CompressionDefault
+	// CompressionMisa77 packs full data files with misa77 levels 1 to 6 (pure LZ): slow packing,
+	// the fastest unpacking, about twice the speed of S2 and LZ4. Needs cgo.
+	CompressionMisa77 = latest.CompressionMisa77
+	// CompressionMisa77EC packs full data files with misa77 levels 11 to 13 (LZ and Huffman
+	// codes): slow packing, files about as small as zstd's best levels give, unpacking several
+	// times faster than zstd. Needs cgo.
+	CompressionMisa77EC = latest.CompressionMisa77EC
 	// CompressionNone keeps data files unpacked.
 	CompressionNone = latest.CompressionNone
 	// CompressionS2 packs full data files with S2: fast packing, the fastest unpacking.
@@ -85,13 +93,15 @@ const (
 	JournalNone = latest.JournalNone
 	// JournalSync writes every change to a write-ahead journal first.
 	JournalSync = latest.JournalSync
-	// LevelBest packs smallest and slowest; unpacking stays as fast.
+	// LevelBest packs smallest and slowest; unpacking stays as fast. An empty
+	// Config.CompressionLevel means it for misa77 and misa77ec.
 	LevelBest = latest.LevelBest
 	// LevelBetter packs smaller than LevelFastest and a little slower.
 	LevelBetter = latest.LevelBetter
-	// LevelDefault is the middle level of zstd, about zstd level 3; S2 takes it as LevelFastest.
+	// LevelDefault is the middle level of zstd (about zstd level 3) and of misa77 (level 3); S2
+	// takes it as LevelFastest.
 	LevelDefault = latest.LevelDefault
-	// LevelFastest packs fastest; an empty Config.CompressionLevel means it.
+	// LevelFastest packs fastest; an empty Config.CompressionLevel means it for S2 and zstd.
 	LevelFastest = latest.LevelFastest
 	// ModeAccess masks the access part of a Mode.
 	ModeAccess = types.ModeAccess
@@ -136,10 +146,29 @@ func BenchmarkFileSizes() []int {
 	return latest.BenchmarkFileSizes()
 }
 
-// DefaultConfig returns the recommended configuration: 2 MiB files, S2 at its fastest
-// level, no journal, automatic prefetch. Set RecordSize before creating a database.
+// Compressions returns the codecs this version knows: [CompressionNone], [CompressionS2],
+// [CompressionZstd], [CompressionMisa77] and [CompressionMisa77EC]. The last two need cgo.
+func Compressions() []string {
+	return latest.Compressions()
+}
+
+// DefaultCompression returns the codec [CompressionDefault] stands for: [CompressionMisa77EC]
+// when misa77 is built in (cgo), [CompressionS2] otherwise.
+func DefaultCompression() string {
+	return latest.DefaultCompression()
+}
+
+// DefaultConfig returns the recommended configuration: 2 MiB files, the default codec at its
+// default level (misa77ec at its best level, S2 at its fastest without cgo), no journal,
+// automatic prefetch. Set RecordSize before creating a database.
 func DefaultConfig() Config {
 	return latest.DefaultConfig()
+}
+
+// DefaultLevel returns the level an empty Config.CompressionLevel means for a codec:
+// [LevelBest] for misa77 and misa77ec, [LevelFastest] for the others.
+func DefaultLevel(compression string) string {
+	return latest.DefaultLevel(compression)
 }
 
 // Filters returns the filters this version knows: [FilterNone], [FilterColumns] and
@@ -150,8 +179,10 @@ func Filters() []int {
 
 // Levels returns the levels of a codec from the fastest to the smallest: fastest, better
 // and best for S2 (Encode, EncodeBetter, EncodeBest of klauspost/compress); fastest,
-// default, better and best for zstd (about zstd levels 1, 3, 7 and 11). No compression and
-// an unknown codec have none. Unpacking speed hardly depends on the level, packing does.
+// default, better and best for zstd (about zstd levels 1, 3, 7 and 11) and misa77 (levels 1,
+// 3, 5 and 6); fastest, better and best for misa77ec (levels 11, 12 and 13).
+// [CompressionDefault] has the levels of [DefaultCompression]. No compression and an unknown
+// codec have none. Unpacking speed hardly depends on the level, packing does.
 func Levels(compression string) []string {
 	return latest.Levels(compression)
 }

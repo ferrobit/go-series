@@ -11,12 +11,14 @@
 
 An embedded database for fixed-size records ordered by a 64-bit key: market ticks, candles,
 sensor samples, log events. A database is a folder of memory-mapped files. Reads and writes do
-not allocate, full files can be packed with S2 or zstd, and an optional journal survives crashes.
+not allocate, full files can be packed with misa77, S2 or zstd, and an optional journal survives
+crashes.
 
 - Records of any fixed-size Go struct, written and read as slices, without encoding.
 - Inserts and overwrites anywhere in the key range, not only appends.
 - Zero allocations in `Read`, `Write` and batches of raw files.
-- S2 or zstd packing of full files in the background, prefetch of the next files on reads.
+- misa77, S2 or zstd packing of full files in the background, prefetch of the next files on
+  reads. misa77 (C++ through cgo) unpacks market data at 10–18 GB/s, 5–9 times faster than S2.
 - Filters that turn records into columns of differences before packing: ticks pack 1.4 to 2
   times smaller.
 - Optional write-ahead journal with crash recovery.
@@ -27,6 +29,10 @@ not allocate, full files can be packed with S2 or zstd, and an optional journal 
 go get github.com/ferrobit/go-series
 ```
 The import path is `github.com/ferrobit/go-series`, the package name is `series`. Go 1.25+.
+
+The default codec misa77 is C++ and needs cgo with a C++20 compiler (tested with GCC 13 and 16,
+Clang 18 and 23; MinGW-w64 GCC for Windows: set `CXX=x86_64-w64-mingw32-g++` next to `CC`).
+Without cgo the default codec is S2 and files packed with misa77 cannot be read.
 
 ## Example
 ```go
@@ -97,7 +103,9 @@ before the error check.
 | `Config() Config` | The effective configuration. |
 | `Free()` | Flushes, stops the background work and unlocks the database. |
 | `DefaultConfig()`, `ValidateConfig(config)` | The recommended configuration and its check. |
+| `Compressions()`, `DefaultCompression()` | The known codecs and the one `default` stands for. |
 | `Levels(compression)` | Levels of a codec from the fastest to the smallest. |
+| `DefaultLevel(compression)` | The level an empty `CompressionLevel` means for a codec. |
 | `Benchmark(ctx, path, options, progressFunc)` | Picks the fastest configuration for this disk. |
 
 ### Modes
@@ -117,8 +125,8 @@ before the error check.
 | `Type` | — | Name of the data type, up to 16 bytes (`ticks`). Stored; empty on open takes it. |
 | `Filter` | `0` | Filter of packed files: `0` none, `1` columns, `2` key column. Stored. |
 | `FileSize` | 2 MiB | Size of one data file. Stored. |
-| `Compression` | `s2` | `none`, `s2` or `zstd` for full files. |
-| `CompressionLevel` | `fastest` | A level of the codec (below); `default` of `s2` is `fastest`. |
+| `Compression` | `misa77ec` | `none`, `s2`, `zstd`, `misa77` or `misa77ec`; `s2` without cgo. |
+| `CompressionLevel` | by codec | A level of the codec (below); `best` for misa77, `fastest` else. |
 | `CompressionDelay` | 5 s | A changed file is packed and stored after this delay. |
 | `CacheFiles` | 16 | Unpacked files kept in memory. |
 | `Prefetch` | auto (`-1`) | Files unpacked ahead of a sequential read; `0` is off. |
@@ -133,6 +141,8 @@ before the error check.
 ### Compression levels
 | Codec | Levels | Meaning |
 |---|---|---|
+| `misa77ec` | `fastest`, `better`, `best` | misa77 levels 11, 12 and 13 (LZ and Huffman codes) |
+| `misa77` | `fastest`, `default`, `better`, `best` | misa77 levels 1, 3, 5 and 6 (pure LZ) |
 | `s2` | `fastest`, `better`, `best` | `Encode`, `EncodeBetter`, `EncodeBest` |
 | `zstd` | `fastest`, `default`, `better`, `best` | about zstd levels 1, 3, 7 and 11 |
 
@@ -160,8 +170,13 @@ passes. Runs differ by up to 30%.
 - Packing does: `best` of S2 writes 12–18 times slower than `fastest`, `best` of zstd about three
   times slower than `default`. `better` of zstd costs little but packs ticks worse than `default`.
 - S2 unpacks 1.1–2 times faster than zstd, zstd packs 1.4–1.7 times smaller.
-- Both codecs are pure Go (`klauspost/compress`, no cgo); the decoders have assembly for amd64
+- S2 and zstd are pure Go (`klauspost/compress`, no cgo); the decoders have assembly for amd64
   and arm64.
+- misa77 (C++ through cgo) at its best levels, measured in lzbench on the same files: misa77ec
+  packs ticks 11.2 times (filter `2`) and candles 12.4 times (filter `1`) and unpacks about
+  10 GB/s; misa77 packs about 7.2 times and unpacks about 18 GB/s. Both pack 3–5 MB/s.
+- The study of about 40 codecs and levels with every filter, and how to run it again:
+  [docs/codecs.md](docs/codecs.md).
 
 ## Filters
 A filter rearranges the records of a file before it is packed and restores them after
@@ -267,9 +282,11 @@ What follows from the numbers:
 - `latest/` — the engine: `database.go` (open, files, headers), `write.go`, `read.go`,
   `batch.go`, `storage.go` (packing and cache), `prefetch.go`, `compact.go`, `journal.go`,
   `check.go`, `status.go`, `sync.go`, `benchmark.go`, `platform_*.go`.
-- `latest/filter.go` — the filters.
+- `latest/filter.go`, `latest/filter.c` — the filters: C with cgo, Go without it.
+- `internal/misa77/` — the cgo binding of misa77; `upstream/` holds its release 0.9.0 as it is.
 - `v5/` — the frozen engine of format 5.
 - `latest/database_test.go`, `latest/stress_test.go` — tests and benchmarks.
+- `docs/codecs.md` — the study of codecs on market data.
 - `docs/logo.svg`, `docs/logo.png`, `docs/social-preview.svg`, `docs/social-preview.png` — the
   logo and the GitHub social preview (SVG sources and PNG renderings).
 
@@ -294,3 +311,7 @@ permissive open source licenses. In short:
 
 This summary is for convenience only; the full text in [LICENSE.md](LICENSE.md) is what applies.
 SPDX identifier: `MIT`.
+
+`internal/misa77/upstream` is [misa77](https://github.com/welcome-to-the-sunny-side/misa77)
+0.9.0 by Shreyas Ghildiyal, MIT license, its text in
+[internal/misa77/upstream/LICENSE](internal/misa77/upstream/LICENSE).

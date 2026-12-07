@@ -139,6 +139,30 @@ before the error check.
 A higher level packs smaller and writes slower; reading speed hardly depends on it. Data files do
 not name the level: a new level applies to files packed from then on, old files stay readable.
 
+#### Speeds
+Measured 2026-12-07 on real data with filter `1` and files of 2 MiB: two months of USDJPY ticks
+(24-byte records, 10.6 M and 8.9 M ticks) and a year of EURUSD M1 candles (64-byte records,
+370 k). Speeds are MB of records per second; reading is from a warm page cache, median of three
+passes. Runs differ by up to 30%.
+
+| Codec | Level | Ticks | Candles | Packing, MB/s | Unpacking, MB/s |
+|---|---|---:|---:|---:|---:|
+| `s2` | `fastest` | 4.3x | 5.5x | 590–840 | 1570–1810 |
+| `s2` | `better` | 4.4x | 5.5x | 550–670 | 1210–1750 |
+| `s2` | `best` | 5.3x | 5.9x | 44–49 | 1470–1670 |
+| `zstd` | `fastest` | 6.2x | 7.8x | 320–390 | 960–1090 |
+| `zstd` | `default` | 7.3x | 8.2x | 270–300 | 800–880 |
+| `zstd` | `better` | 6.7x | 8.4x | 240–305 | 855–930 |
+| `zstd` | `best` | 7.8x | 9.7x | 85–94 | 1030–1360 |
+
+- Unpacking does not depend on the level: S2 reads 1.2–1.8 GB/s, zstd 0.8–1.4 GB/s at every level.
+  A higher level is often read even faster, since there are fewer bytes to unpack.
+- Packing does: `best` of S2 writes 12–18 times slower than `fastest`, `best` of zstd about three
+  times slower than `default`. `better` of zstd costs little but packs ticks worse than `default`.
+- S2 unpacks 1.1–2 times faster than zstd, zstd packs 1.4–1.7 times smaller.
+- Both codecs are pure Go (`klauspost/compress`, no cgo); the decoders have assembly for amd64
+  and arm64.
+
 ## Filters
 A filter rearranges the records of a file before it is packed and restores them after
 unpacking. Fields are 8 bytes wide, so the record size must be a multiple of 8. A difference is

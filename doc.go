@@ -1,0 +1,75 @@
+// Package series is an embedded database for fixed-size records ordered by a 64-bit key:
+// market ticks, candles, sensor samples, log events. A database is a folder of memory-mapped
+// files. Reads and writes do not allocate, full files can be packed with S2 or zstd in the
+// background, and an optional journal survives crashes.
+//
+// # Opening a database
+//
+// [New] creates or opens the database in a folder and returns it with a [FreeFunc] that closes
+// it. The FreeFunc is never nil, so it may be deferred before the error check:
+//
+//	type tick struct {
+//		Time uint64
+//		Ask  float64
+//		Bid  float64
+//	}
+//
+//	config := series.DefaultConfig()
+//	config.RecordSize = int(unsafe.Sizeof(tick{}))
+//	database, freeFunc, err := series.New("ticks", series.ModeReadWrite|series.ModeCreate, config)
+//	defer freeFunc()
+//	if err != nil {
+//		return err
+//	}
+//	if err = database.Write(series.MakeSlice([]tick{{1, 1.5, 1.4}, {2, 1.6, 1.5}})); err != nil {
+//		return err
+//	}
+//	target := make([]tick, 16)
+//	count, err := database.Read(0, series.MakeSlice(target))
+//
+// # Records and keys
+//
+// A record is any fixed-size value without pointers. Its first 8 bytes are the key, a native
+// uint64, for example a timestamp in microseconds. [Config.RecordSize] must equal the size of
+// the Go type. Keys in one Write must grow strictly; keys 0 and ^uint64(0) are reserved. A
+// record with a stored key replaces it, and records may go before, between or after the
+// stored ones. Read fills a [Slice] with the records whose keys are greater than or equal to
+// a key; [MakeSlice] views a []T as bytes without copying.
+//
+// # Compression
+//
+// Full data files are packed in the background with S2 or zstd ([Config.Compression]). Each
+// codec has its own levels, from the fastest to the smallest ([Levels]):
+//
+//   - s2: fastest, better, best;
+//   - zstd: fastest, default, better, best, about zstd levels 1, 3, 7 and 11.
+//
+// An empty [Config.CompressionLevel] means [LevelFastest] for both codecs.
+//
+// Unpacking does not depend on the level: on real market ticks S2 read 1.2–1.8 GB/s and zstd
+// 0.8–1.4 GB/s at every level. Packing does: best of S2 wrote 12–18 times slower than its
+// fastest level, best of zstd about three times slower than its default. With filter 1 the
+// ticks packed 4.3 times smaller (s2 fastest) up to 7.8 times (zstd best). The README of the
+// module has the whole table.
+//
+// # Filters
+//
+// A filter rearranges the records of a file before it is packed ([Config.Filter], [Filters]).
+// [FilterColumns] turns every 8-byte field into a column of differences from the value
+// before; [FilterKeyColumn] makes a column of key differences and keeps the other fields
+// record by record. Close prices differ in a few low bits only, so the codec finds more
+// repeats: market ticks packed 1.5–1.8 times smaller than without a filter. Unpacking restores
+// every record bit for bit.
+//
+// # Formats
+//
+// series.toml names the format of a database. [New] opens it with the engine of its format:
+// package latest for [CurrentVersion] and frozen packages such as v5 for older formats, down
+// to [OldestVersion]. New databases are always created in the current format.
+//
+// # Concurrency
+//
+// One owner at a time: [New] takes an exclusive lock on series.lock, and a second New on the
+// same folder fails, in this process or another one. Inside the owner a [Database] and a
+// [Batch] are safe for concurrent use: reads run in parallel, writes are serialized.
+package series

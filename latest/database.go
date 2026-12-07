@@ -64,29 +64,53 @@ type dataFile struct {
 }
 
 const (
-	CompactDelay    = 5 * time.Second
-	CountOffset     = KeySize
-	CurrentVersion  = 6
-	DefaultTimeout  = time.Second
+	// CompactDelay is the wait of the background merge of half-empty data files.
+	CompactDelay = 5 * time.Second
+	// CountOffset is the offset of the record count in the header of a data file.
+	CountOffset = KeySize
+	// CurrentVersion is the format of this engine and of new databases.
+	CurrentVersion = 6
+	// DefaultTimeout is the default Config.BatchTimeout.
+	DefaultTimeout = time.Second
+	// DefaultFileSize is the default size of a data file, 2 MiB.
 	DefaultFileSize = 2 << 20
-	FilterOffset    = UUIDOffset + UUIDSize
-	HeadKey         = ^uint64(0)                 // NOTE: Fills a file head before live records.
-	HeaderMagic     = uint64(0x3172657378626f6d) // NOTE: Bytes "mobxser1" on little-endian.
-	HeaderSize      = TypeOffset + TypeSize      // NOTE: Magic, count, UUID, filter, data type.
-	KeySize         = int(unsafe.Sizeof(uint64(0)))
-	LegacyName      = "sequence.toml" // NOTE: Config of the format before version 4.
-	LockAttempts    = 3
-	LockName        = "series.lock"
-	NameLength      = 20
-	MergeSuffix     = ".merge" + TempSuffix
-	TempSuffix      = ".tmp"
-	TypeOffset      = FilterOffset + KeySize
-	TypeSize        = 16
-	UUIDOffset      = 2 * KeySize
+	// FilterOffset is the offset of the filter in the header of a data file.
+	FilterOffset = UUIDOffset + UUIDSize
+	// HeadKey is the reserved key that fills the head of a data file before its records.
+	HeadKey = ^uint64(0) // NOTE: Fills a file head before live records.
+	// HeaderMagic starts the header of a raw (unpacked) data file.
+	HeaderMagic = uint64(0x3172657378626f6d) // NOTE: Bytes "mobxser1" on little-endian.
+	// HeaderSize is the size of the header of a data file, 56 bytes.
+	HeaderSize = TypeOffset + TypeSize // NOTE: Magic, count, UUID, filter, data type.
+	// KeySize is the size of a key, the first field of every record.
+	KeySize = int(unsafe.Sizeof(uint64(0)))
+	// LegacyName is the name of the configuration file of formats before version 4.
+	LegacyName = "sequence.toml" // NOTE: Config of the format before version 4.
+	// LockAttempts is how many times New tries to take the lock file.
+	LockAttempts = 3
+	// LockName is the name of the lock file of the owner of a database.
+	LockName = "series.lock"
+	// NameLength is the length of the name of a data file: its first key in decimal digits.
+	NameLength = 20
+	// MergeSuffix ends the name of a data file while it is merged.
+	MergeSuffix = ".merge" + TempSuffix
+	// TempSuffix ends the name of a file while it is written.
+	TempSuffix = ".tmp"
+	// TypeOffset is the offset of the data type in the header of a data file.
+	TypeOffset = FilterOffset + KeySize
+	// TypeSize is the size of the data type in the header, the longest Config.Type in bytes.
+	TypeSize = 16
+	// UUIDOffset is the offset of the database UUID in the header of a data file.
+	UUIDOffset = 2 * KeySize
 )
 
 var _ Database = &database{}
 
+// New creates or opens the database in the folder path in the format of this engine. mode is
+// ModeReadOnly, ModeWriteOnly or ModeReadWrite, optionally with ModeCreate, ModeExclusive and
+// ModeTruncate; on create config needs RecordSize. New takes an exclusive lock on the folder. Call
+// the returned FreeFunc to close the database; it is never nil, so it may be deferred before the
+// error check.
 func New(path string, mode Mode, config Config) (Database, FreeFunc, error) {
 	result := &database{}
 	if err := result.report(result.internalNew(path, mode, config)); err != nil {

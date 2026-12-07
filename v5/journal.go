@@ -19,14 +19,22 @@ type journal struct {
 }
 
 const (
+	// DefaultJournalSize is the default size at which the journal is checkpointed, 64 MiB.
 	DefaultJournalSize = 64 << 20
-	JournalBlockSize   = 3 * 4
-	JournalFileMagic   = uint64(0x6c6e726a78626f6d) // NOTE: Bytes "mobxjrnl" on little-endian.
-	JournalHeaderSize  = KeySize + UUIDSize         // NOTE: File magic and database UUID.
-	JournalMagic       = uint32(0x6c6e726a)         // NOTE: Bytes "jrnl" on little-endian.
-	JournalName        = "series.journal"
-	JournalNone        = "none"
-	JournalSync        = "sync"
+	// JournalBlockSize is the size of the header of a journal block: magic, length, CRC-32.
+	JournalBlockSize = 3 * 4
+	// JournalFileMagic starts the journal file.
+	JournalFileMagic = uint64(0x6c6e726a78626f6d) // NOTE: Bytes "mobxjrnl" on little-endian.
+	// JournalHeaderSize is the size of the header of the journal file.
+	JournalHeaderSize = KeySize + UUIDSize // NOTE: File magic and database UUID.
+	// JournalMagic starts every block of the journal.
+	JournalMagic = uint32(0x6c6e726a) // NOTE: Bytes "jrnl" on little-endian.
+	// JournalName is the name of the journal file in the folder of a database.
+	JournalName = "series.journal"
+	// JournalNone writes data files directly; a power loss may lose the latest changes.
+	JournalNone = "none"
+	// JournalSync writes every change to a write-ahead journal first.
+	JournalSync = "sync"
 )
 
 var journalTable = crc32.MakeTable(crc32.Castagnoli)

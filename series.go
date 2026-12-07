@@ -15,6 +15,12 @@ type versionHeader struct {
 	Version int `toml:"version"`
 }
 
+// New creates or opens the database in the folder path. It reads the format from
+// series.toml and opens the database with the engine of that format; a new database gets the
+// current format. mode is [ModeReadOnly], [ModeWriteOnly] or [ModeReadWrite], optionally with
+// [ModeCreate], [ModeExclusive] and [ModeTruncate]; on create config needs RecordSize. New
+// takes an exclusive lock on the folder. Call the returned [FreeFunc] to close the database; it
+// is never nil, so it may be deferred before the error check.
 func New(path string, mode Mode, config Config) (Database, FreeFunc, error) {
 	version, err := readVersion(path)
 	if err != nil {

@@ -14,30 +14,53 @@ import (
 	"time"
 )
 
+// GenerateFunc fills the record number index of the test data of Benchmark, key first.
 type GenerateFunc func(index int, record []byte)
+
+// ProgressFunc receives every step of Benchmark.
 type ProgressFunc func(step BenchmarkStep)
 
+// BenchmarkOptions tells Benchmark what to measure. Zero fields take defaults.
 type BenchmarkOptions struct {
-	Config      Config
-	DataSize    int64
-	FileSizes   []int
+	// Config is the configuration of the test databases; RecordSize is required.
+	Config Config
+	// DataSize is the size of the test data in bytes, DefaultBenchmarkData by default.
+	DataSize int64
+	// FileSizes are the file sizes to measure, BenchmarkFileSizes by default.
+	FileSizes []int
+	// MaxPrefetch is the largest prefetch to measure, twice the number of cores by default.
 	MaxPrefetch int
-	Passes      int
-	Extra       float64
-	Generate    GenerateFunc
+	// Passes is the number of read passes of every step, DefaultBenchmarkPasses by default.
+	Passes int
+	// Extra is the share of steps measured after the best one before the search stops,
+	// DefaultBenchmarkExtra by default.
+	Extra float64
+	// Generate fills the test records; by default keys grow by one and the fields are pseudo-random.
+	Generate GenerateFunc
 }
 
+// BenchmarkStep is one step of Benchmark: a filled test database or a measured prefetch.
 type BenchmarkStep struct {
-	Phase      string    `json:"phase"`
-	FileSize   int       `json:"fileSize"`
-	Prefetch   int       `json:"prefetch"`
-	CacheFiles int       `json:"cacheFiles"`
-	Throughput float64   `json:"throughput"`
-	Records    float64   `json:"records"`
-	Ratio      float64   `json:"ratio"`
-	Best       bool      `json:"best"`
-	Passes     []float64 `json:"passes"`
-	Elapsed    float64   `json:"elapsed"`
+	// Phase is BenchmarkPhaseFill or BenchmarkPhaseMeasure.
+	Phase string `json:"phase"`
+	// FileSize is the file size of the test database.
+	FileSize int `json:"fileSize"`
+	// Prefetch is the measured prefetch.
+	Prefetch int `json:"prefetch"`
+	// CacheFiles is the cache of the measured step, twice the prefetch and at least 2.
+	CacheFiles int `json:"cacheFiles"`
+	// Throughput is the median read speed of the passes in MB of records per second.
+	Throughput float64 `json:"throughput"`
+	// Records is the median read speed of the passes in records per second.
+	Records float64 `json:"records"`
+	// Ratio is the size of the records divided by the size of the files on disk.
+	Ratio float64 `json:"ratio"`
+	// Best tells that the step is the fastest so far.
+	Best bool `json:"best"`
+	// Passes are the read speeds of every pass in MB of records per second.
+	Passes []float64 `json:"passes"`
+	// Elapsed is the time of the step in seconds.
+	Elapsed float64 `json:"elapsed"`
 }
 
 type benchmarkState struct {
@@ -49,15 +72,27 @@ type benchmarkState struct {
 }
 
 const (
-	DefaultBenchmarkExtra  = 1.0 / 3
-	BenchmarkChunk         = 8192
-	BenchmarkPhaseFill     = "fill"
-	BenchmarkPhaseMeasure  = "measure"
-	BenchmarkPrefix        = ".benchmark-"
-	DefaultBenchmarkData   = 256 << 20
+	// DefaultBenchmarkExtra is the default share of extra prefetch steps measured after the best one.
+	DefaultBenchmarkExtra = 1.0 / 3
+	// BenchmarkChunk is the number of records Benchmark writes at a time.
+	BenchmarkChunk = 8192
+	// BenchmarkPhaseFill is the phase of a step that fills a test database.
+	BenchmarkPhaseFill = "fill"
+	// BenchmarkPhaseMeasure is the phase of a step that measures reads.
+	BenchmarkPhaseMeasure = "measure"
+	// BenchmarkPrefix starts the names of the temporary folders of Benchmark.
+	BenchmarkPrefix = ".benchmark-"
+	// DefaultBenchmarkData is the default size of the test data of Benchmark, 256 MiB.
+	DefaultBenchmarkData = 256 << 20
+	// DefaultBenchmarkPasses is the default number of read passes of every step.
 	DefaultBenchmarkPasses = 3
 )
 
+// Benchmark measures sequential reads in the folder path for every file size and prefetch of
+// options and returns options.Config with the fastest FileSize, Prefetch and CacheFiles. It fills a
+// test database for each file size and removes it afterwards. On Linux it drops the test files from
+// the page cache before every pass; elsewhere it measures warm reads. progressFunc, if not nil,
+// receives every step. Cancel ctx to stop it.
 func Benchmark(ctx context.Context, path string, options BenchmarkOptions,
 	progressFunc ProgressFunc) (Config, error) {
 	result, err := internalBenchmark(ctx, path, options, progressFunc)
@@ -67,11 +102,15 @@ func Benchmark(ctx context.Context, path string, options BenchmarkOptions,
 	return result, nil
 }
 
+// BenchmarkFileSizes returns the file sizes Benchmark measures by default: from a quarter to four
+// times DefaultFileSize.
 func BenchmarkFileSizes() []int {
 	return []int{DefaultFileSize / 4, DefaultFileSize / 2, DefaultFileSize, 2 * DefaultFileSize,
 		4 * DefaultFileSize}
 }
 
+// DefaultConfig returns the recommended configuration: 2 MiB files, S2 at its fastest level, no
+// journal, automatic prefetch. Set RecordSize before creating a database.
 func DefaultConfig() Config {
 	return Config{Version: CurrentVersion, FileSize: DefaultFileSize, BatchTimeout: DefaultTimeout,
 		Compression: CompressionS2, CompressionLevel: LevelFastest,
@@ -79,6 +118,8 @@ func DefaultConfig() Config {
 		Journal: JournalNone, JournalSize: DefaultJournalSize, Prefetch: PrefetchAuto}
 }
 
+// ValidateConfig checks a configuration without opening a database: no negative sizes, a valid
+// prefetch, a known codec, a known level and a known journal mode.
 func ValidateConfig(config Config) error {
 	if config.FileSize < 0 || config.RecordSize < 0 || config.BatchSize < 0 ||
 		config.BatchCount < 0 || config.BatchTimeout < 0 || config.CompressionDelay < 0 ||

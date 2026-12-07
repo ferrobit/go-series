@@ -6,9 +6,13 @@ import (
 )
 
 const (
+	// PrefetchAuto picks the prefetch from the codec, the cache and the number of cores.
 	PrefetchAuto = -1
+	// PrefetchNone is the automatic prefetch of unpacked files.
 	PrefetchNone = 2
-	PrefetchS2   = 8
+	// PrefetchS2 is the largest automatic prefetch of S2 files.
+	PrefetchS2 = 8
+	// PrefetchZstd is the largest automatic prefetch of zstd files.
 	PrefetchZstd = 3
 )
 

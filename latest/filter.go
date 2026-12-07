@@ -7,12 +7,17 @@ import (
 )
 
 const (
-	FieldSize       = KeySize
-	FilterNone      = 0
-	FilterColumns   = 1 // NOTE: Every field is a column of differences: all keys, then each field.
+	// FieldSize is the size of a field the filters work on.
+	FieldSize = KeySize
+	// FilterNone packs the records as they are.
+	FilterNone = 0
+	// FilterColumns turns every field into a column of differences before packing.
+	FilterColumns = 1 // NOTE: Every field is a column of differences: all keys, then each field.
+	// FilterKeyColumn makes a column of key differences, then the fields record by record.
 	FilterKeyColumn = 2 // NOTE: Keys are a column of differences, then the fields record by record.
 )
 
+// Filters returns the filters this format knows: FilterNone, FilterColumns and FilterKeyColumn.
 func Filters() []int {
 	return []int{FilterNone, FilterColumns, FilterKeyColumn}
 }

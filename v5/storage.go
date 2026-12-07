@@ -24,18 +24,30 @@ type packer struct {
 }
 
 const (
-	CompressionDefault      = "default"
-	CompressionNone         = "none"
-	CompressionS2           = "s2"
-	CompressionZstd         = "zstd"
-	DefaultCacheFiles       = 16
+	// CompressionDefault is the default codec, the same as CompressionS2.
+	CompressionDefault = "default"
+	// CompressionNone keeps data files unpacked.
+	CompressionNone = "none"
+	// CompressionS2 packs full data files with S2: fast packing, the fastest unpacking.
+	CompressionS2 = "s2"
+	// CompressionZstd packs full data files with zstd: smaller files, slower unpacking.
+	CompressionZstd = "zstd"
+	// DefaultCacheFiles is the default number of unpacked files kept in memory.
+	DefaultCacheFiles = 16
+	// DefaultCompressionDelay is the default wait before a full file is packed.
 	DefaultCompressionDelay = 5 * time.Second
-	LevelBest               = "best"
-	LevelBetter             = "better"
-	LevelDefault            = "default"
-	LevelFastest            = "fastest"
-	PackedMagic             = uint64(0x6474737a78626f6d) // NOTE: Bytes "mobxzstd" on little-endian.
-	S2Magic                 = uint64(0x3273327378626f6d) // NOTE: Bytes "mobxs2s2" on little-endian.
+	// LevelBest packs smallest and slowest; unpacking stays as fast.
+	LevelBest = "best"
+	// LevelBetter packs smaller than LevelFastest and a little slower.
+	LevelBetter = "better"
+	// LevelDefault is the middle level of zstd, about zstd level 3; S2 takes it as LevelFastest.
+	LevelDefault = "default"
+	// LevelFastest packs fastest; an empty Config.CompressionLevel means it.
+	LevelFastest = "fastest"
+	// PackedMagic starts the header of a data file packed with zstd.
+	PackedMagic = uint64(0x6474737a78626f6d) // NOTE: Bytes "mobxzstd" on little-endian.
+	// S2Magic starts the header of a data file packed with S2.
+	S2Magic = uint64(0x3273327378626f6d) // NOTE: Bytes "mobxs2s2" on little-endian.
 )
 
 func encoderLevel(level string) (zstd.EncoderLevel, error) {

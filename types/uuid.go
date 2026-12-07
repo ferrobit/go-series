@@ -7,13 +7,18 @@ import (
 	"fmt"
 )
 
+// UUID identifies a database: series.toml, every data file and the journal carry it, so a
+// file of another database is recognized.
 type UUID [UUIDSize]byte
 
 const (
+	// UUIDLength is the length of the text form of a UUID.
 	UUIDLength = 36
-	UUIDSize   = 16
+	// UUIDSize is the size of a UUID in bytes.
+	UUIDSize = 16
 )
 
+// NewUUID returns a new random UUID (version 4).
 func NewUUID() (UUID, error) {
 	var result UUID
 	if _, err := rand.Read(result[:]); err != nil {
@@ -24,6 +29,8 @@ func NewUUID() (UUID, error) {
 	return result, nil
 }
 
+// ParseUUID parses the text form of a UUID, such as "f47ac10b-58cc-4372-a567-0e02b2c3d479".
+// A zero UUID is refused.
 func ParseUUID(text string) (UUID, error) {
 	var result UUID
 	if len(text) != UUIDLength || text[8] != '-' || text[13] != '-' || text[18] != '-' ||
@@ -39,6 +46,7 @@ func ParseUUID(text string) (UUID, error) {
 	return result, nil
 }
 
+// String returns the text form of the UUID in lower case.
 func (self UUID) String() string {
 	var buffer [UUIDLength]byte
 	hex.Encode(buffer[:8], self[:4])

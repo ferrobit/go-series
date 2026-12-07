@@ -92,7 +92,8 @@ func (self *database) countFile(path string, header []byte, result *Status) {
 	if magic == 0 {
 		// NOTE: A file without a header was created a moment ago and holds no records yet.
 		count = 0
-	} else if !bytes.Equal(header[UUIDOffset:], self.uuid[:]) ||
+	} else if !bytes.Equal(header[UUIDOffset:FilterOffset], self.uuid[:]) ||
+		!bytes.Equal(header[TypeOffset:], self.dataType[:]) ||
 		(magic != HeaderMagic && !packedMagic(magic)) || count > uint64(self.capacity()) {
 		result.Skipped++
 		return

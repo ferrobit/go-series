@@ -8,6 +8,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/ferrobit/go-series/latest"
+	"github.com/ferrobit/go-series/v5"
 )
 
 type versionHeader struct {
@@ -22,6 +23,8 @@ func New(path string, mode Mode, config Config) (Database, FreeFunc, error) {
 	// NOTE: A frozen format gets its own case, for example "case 5: return v5.New(...)".
 	// Any other version goes to latest, which creates a new database or refuses the old one.
 	switch version {
+	case v5.CurrentVersion:
+		return v5.New(path, mode, config)
 	default:
 		return latest.New(path, mode, config)
 	}

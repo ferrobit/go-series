@@ -18,6 +18,7 @@ type packer struct {
 	decoder  *zstd.Decoder
 	buffers  [][]byte
 	packed   []byte
+	filtered []byte
 	prefetch [][]byte
 	loaded   int
 	clock    uint64
@@ -54,6 +55,18 @@ func encoderLevel(level string) (zstd.EncoderLevel, error) {
 
 func packedMagic(magic uint64) bool {
 	return magic == PackedMagic || magic == S2Magic
+}
+
+func alignSize(size int) int {
+	return (size + FieldSize - 1) &^ (FieldSize - 1)
+}
+
+func growBuffer(buffer []byte, size, capacity int) []byte {
+	if cap(buffer) < size {
+		// NOTE: Rare: the buffer grows once to its capacity and is reused, its content is kept.
+		return append(make([]byte, 0, max(size, capacity)), buffer...)[:size]
+	}
+	return buffer[:size]
 }
 
 func resizeBuffer(buffer []byte, size int) []byte {
@@ -176,27 +189,44 @@ func (self *database) unpackRecords(file *dataFile, packed *[]byte, data []byte)
 	}
 	*packed = resizeBuffer(*packed, int(info.Size()))
 	source, size := *packed, file.count*self.config.RecordSize
+	target, filter, magic := data[HeaderSize:], FilterNone, uint64(0)
 	if _, err = io.ReadFull(handle, source); err != nil {
 		return fmt.Errorf("failed to read packed data file '%v': %w", path, err)
-	} else if magic := binary.NativeEndian.Uint64(source); !packedMagic(magic) {
+	} else if magic = binary.NativeEndian.Uint64(source); !packedMagic(magic) {
 		return fmt.Errorf("invalid header magic (%#x) of packed data file '%v'", magic, path)
 	} else if count := binary.NativeEndian.Uint64(source[CountOffset:]); count !=
 		uint64(file.count) {
 		return fmt.Errorf("packed data file '%v' has changed (%v records)", path, count)
-	} else if !bytes.Equal(source[UUIDOffset:HeaderSize], self.uuid[:]) {
+	} else if !bytes.Equal(source[UUIDOffset:FilterOffset], self.uuid[:]) {
 		return fmt.Errorf("packed data file '%v' has changed (UUID '%v')", path,
-			UUID(source[UUIDOffset:HeaderSize]))
-	} else if records, err := self.decodeRecords(magic, source[HeaderSize:],
-		data[HeaderSize:]); err != nil {
+			UUID(source[UUIDOffset:FilterOffset]))
+	} else if kind := source[TypeOffset:HeaderSize]; !bytes.Equal(kind, self.dataType[:]) {
+		return fmt.Errorf("packed data file '%v' has data type '%v', expected '%v'", path,
+			typeName(kind), self.config.Type)
+	} else if filter = int(binary.NativeEndian.Uint64(source[FilterOffset:])); checkFilter(
+		filter, self.config.RecordSize) != nil {
+		return fmt.Errorf("packed data file '%v' has unsupported filter (%v)", path, filter)
+	} else if filter != FilterNone {
+		// NOTE: Filtered records are decompressed behind the packed ones, at an 8-byte boundary;
+		// room for the largest packed file keeps the buffer from growing again.
+		start, fileSize := alignSize(len(source)), self.config.FileSize
+		*packed = growBuffer(*packed, start+size,
+			alignSize(HeaderSize+s2.MaxEncodedLen(fileSize))+fileSize)
+		source, target = (*packed)[:len(source)], (*packed)[start:start+size]
+	}
+	if records, err := self.decodeRecords(magic, source[HeaderSize:], target); err != nil {
 		return fmt.Errorf("failed to decompress data file '%v': %w", path, err)
 	} else if len(records) != size {
 		return fmt.Errorf("unexpected decompressed size (%v) of data file '%v'", len(records),
 			path)
+	} else if filter != FilterNone {
+		decodeFilter(filter, self.config.RecordSize/FieldSize, records,
+			data[HeaderSize:HeaderSize+size])
 	} else {
-		end := HeaderSize + copy(data[HeaderSize:], records)
-		clear(data[:HeaderSize])
-		clear(data[end:])
+		copy(data[HeaderSize:], records)
 	}
+	clear(data[:HeaderSize])
+	clear(data[HeaderSize+size:])
 	return nil
 }
 
@@ -224,10 +254,18 @@ func (self *database) storeFile(file *dataFile, path string) error {
 	if self.compressing() {
 		magic = self.codecMagic()
 	}
+	if filter := self.config.Filter; filter != FilterNone {
+		packer.filtered = resizeBuffer(packer.filtered, self.config.FileSize)
+		target := packer.filtered[:len(records)]
+		encodeFilter(filter, self.config.RecordSize/FieldSize, records, target)
+		records = target
+	}
 	header := packer.packed[:0]
 	header = binary.NativeEndian.AppendUint64(header, magic)
 	header = binary.NativeEndian.AppendUint64(header, uint64(file.count))
 	header = append(header, self.uuid[:]...)
+	header = binary.NativeEndian.AppendUint64(header, uint64(self.config.Filter))
+	header = append(header, self.dataType[:]...)
 	packer.packed = self.encodeRecords(magic, header, records)
 	if err := writeFile(path, self.journal != nil, packer.packed); err != nil {
 		return fmt.Errorf("failed to write packed data file '%v': %w", path, err)

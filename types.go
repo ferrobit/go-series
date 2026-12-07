@@ -5,6 +5,7 @@ import (
 
 	"github.com/ferrobit/go-series/latest"
 	"github.com/ferrobit/go-series/types"
+	"github.com/ferrobit/go-series/v5"
 )
 
 type Batch = types.Batch
@@ -35,6 +36,9 @@ const (
 	DefaultCompressionDelay = latest.DefaultCompressionDelay
 	DefaultFileSize         = latest.DefaultFileSize
 	DefaultJournalSize      = latest.DefaultJournalSize
+	FilterColumns           = latest.FilterColumns
+	FilterKeyColumn         = latest.FilterKeyColumn
+	FilterNone              = latest.FilterNone
 	JournalNone             = latest.JournalNone
 	JournalSync             = latest.JournalSync
 	LevelBest               = latest.LevelBest
@@ -48,8 +52,10 @@ const (
 	ModeReadWrite           = types.ModeReadWrite
 	ModeTruncate            = types.ModeTruncate
 	ModeWriteOnly           = types.ModeWriteOnly
+	OldestVersion           = v5.CurrentVersion // NOTE: The oldest format New still opens.
 	PrefetchAuto            = latest.PrefetchAuto
 	PrefetchNone            = latest.PrefetchNone
+	TypeSize                = latest.TypeSize
 	UUIDLength              = types.UUIDLength
 	UUIDSize                = types.UUIDSize
 )
@@ -65,6 +71,10 @@ func BenchmarkFileSizes() []int {
 
 func DefaultConfig() Config {
 	return latest.DefaultConfig()
+}
+
+func Filters() []int {
+	return latest.Filters()
 }
 
 func MakeRawSlice(data []byte, size int) Slice {

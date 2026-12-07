@@ -17,6 +17,8 @@ not allocate, full files can be packed with S2 or zstd, and an optional journal 
 - Inserts and overwrites anywhere in the key range, not only appends.
 - Zero allocations in `Read`, `Write` and batches of raw files.
 - S2 or zstd packing of full files in the background, prefetch of the next files on reads.
+- Filters that turn records into columns of differences before packing: ticks pack 1.4 to 2
+  times smaller.
 - Optional write-ahead journal with crash recovery.
 - A versioned format: `New` opens each database with the engine of its format.
 
@@ -111,6 +113,8 @@ before the error check.
 | Field | Default | Meaning |
 |---|---|---|
 | `RecordSize` | — | Size of one record in bytes. Stored; `0` on open takes the stored one. |
+| `Type` | — | Name of the data type, up to 16 bytes (`ticks`). Stored; empty on open takes it. |
+| `Filter` | `0` | Filter of packed files: `0` none, `1` columns, `2` key column. Stored. |
 | `FileSize` | 2 MiB | Size of one data file. Stored. |
 | `Compression` | `s2` | `none`, `s2` or `zstd` for full files. |
 | `CompressionLevel` | `fastest` | `fastest`, `default`, `better`, `best`. |
@@ -125,15 +129,33 @@ before the error check.
 | `UUID`, `Provider`, `Symbol` | — | Identity and free-form labels stored in `series.toml`. |
 | `Log` | none | A `Logger` (`Debug`, `Error`, `Info`, `Warn`) for warnings and background errors. |
 
+## Filters
+A filter rearranges the records of a file before it is packed and restores them after
+unpacking. Fields are 8 bytes wide, so the record size must be a multiple of 8. A difference is
+the unsigned 64-bit difference of the bit patterns: it wraps around and restores a `float64`
+bit for bit, and close prices differ only in their low bits.
+
+| Id | Name | Packed layout of a file of `time, ask, bid` records |
+|---:|---|---|
+| `0` | `FilterNone` | records as they are |
+| `1` | `FilterColumns` | all time differences, then all ask differences, then all bid ones |
+| `2` | `FilterKeyColumn` | all time differences, then `ask, bid` differences record by record |
+
+The fields keep the order of the Go struct. The filter applies to packed files only; raw files
+keep their records as they are. Every data file names its filter and data type in its header, so
+files of one database may differ, and `Filters()` lists the known ones.
+
 ## On disk
 ```
 ticks/
-├── series.toml            format version, UUID, sizes, compression, journal
+├── series.toml            format version, UUID, data type, sizes, filter, compression
 ├── series.lock            exclusive lock of the owner
 ├── series.journal         write-ahead journal (Journal = sync)
-├── 00000000000000000001   data file: 32-byte header + records, named by its first key
+├── 00000000000000000001   data file: 56-byte header + records, named by its first key
 └── 00000000000000004097
 ```
+The header of a data file: magic of the codec (8 bytes), record count (8), UUID of the database
+(16), filter (8), data type (16, zero-padded).
 Every data file and the journal carry the UUID of their database. A file of another database is
 skipped with a warning (read-only) or reset (writable). A crash may leave a stale record count:
 it is repaired when the database is opened for writing.
@@ -146,6 +168,8 @@ it is repaired when the database is opened for writing.
 - `series/latest`: The engine of the current format (`CurrentVersion`). New databases are created
   here.
 - `series/v<N>`: A frozen engine of an older format, added when the format changes.
+  `series/v5` reads and writes format 5 (32-byte headers, no data type, no filter);
+  `OldestVersion` is the oldest format `New` opens.
 
 When the format changes, `latest` is copied to `v<N>` and frozen, and `New` routes version `N`
 there; then the format changes in `latest`. A database of a format without an engine is
@@ -177,12 +201,18 @@ Records of 24 bytes (`uint64` key and two `float64`), sequential keys, a databas
 | Read 64 records | `Read_Medium` | 332 ns | 193 M | 0 |
 | Read 4096 records | `Read_Large` | 6.0 µs | 680 M | 0 |
 | Read 65536 records | `Read_Huge` | 186 µs | 353 M | 0 |
-| The same from S2 files (ratio 2.9) | `ReadS2_Huge` | 1.5 ms | 45 M | 11 |
-| The same from zstd files (ratio 4.8) | `ReadPacked_Huge` | 5.5 ms | 12 M | 13 |
+| The same from S2 files (ratio 2.9) | `ReadS2_Huge` | 1.1 ms | 57 M | 10 |
+| The same from zstd files (ratio 4.8) | `ReadPacked_Huge` | 2.5 ms | 27 M | 10 |
+| The same from S2 files, filter 1 (ratio 6.1) | `ReadFilterS2_Huge` | 0.8 ms | 83 M | 10 |
+| The same from zstd files, filter 1 (ratio 9.3) | `ReadFilterPacked_Huge` | 1.9 ms | 34 M | 10 |
 
 What follows from the numbers:
-- Raw files read at memory speed; S2 costs about 8 times and zstd about 30 times more on reads,
+- Raw files read at memory speed; S2 costs about 6 times and zstd about 13 times more on reads,
   in exchange for 2.5–5 times less disk.
+- Filter 1 packs the ticks of the benchmark twice as small, and their reads are 1.3–1.4 times
+  faster (the read rows were measured in one run). Ticks of a market simulator packed 1.4–1.6
+  times smaller, and their reads from the page cache were up to a third slower: the filter is
+  one more pass over the records. Measure your own data before choosing a filter.
 - Write records in groups or through a batch: one record per call is about 6 times slower per
   record than 64.
 - A synchronous journal is bound by `fsync` of the disk, not by the library.
@@ -203,6 +233,8 @@ What follows from the numbers:
 - `latest/` — the engine: `database.go` (open, files, headers), `write.go`, `read.go`,
   `batch.go`, `storage.go` (packing and cache), `prefetch.go`, `compact.go`, `journal.go`,
   `check.go`, `status.go`, `sync.go`, `benchmark.go`, `platform_*.go`.
+- `latest/filter.go` — the filters.
+- `v5/` — the frozen engine of format 5.
 - `latest/database_test.go`, `latest/stress_test.go` — tests and benchmarks.
 - `docs/logo.svg`, `docs/logo.png`, `docs/social-preview.svg`, `docs/social-preview.png` — the
   logo and the GitHub social preview (SVG sources and PNG renderings).

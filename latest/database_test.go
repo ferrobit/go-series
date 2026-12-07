@@ -439,6 +439,10 @@ func BenchmarkBatch_Small(b *testing.B) {
 	benchmarkBatch(b, 1, Config{Compression: CompressionNone})
 }
 
+func BenchmarkColdFilterS2_Huge(b *testing.B) {
+	benchmarkCold(b, 65536, Config{Compression: CompressionS2, Filter: FilterColumns})
+}
+
 func BenchmarkColdPrefetchPacked_Huge(b *testing.B) {
 	benchmarkCold(b, 65536, Config{Compression: CompressionZstd, Prefetch: *benchPrefetch})
 }
@@ -503,6 +507,14 @@ func BenchmarkReadCached_Small(b *testing.B) {
 	benchmarkRead(b, 1, Config{Compression: CompressionZstd, CacheFiles: 64})
 }
 
+func BenchmarkReadFilterPacked_Huge(b *testing.B) {
+	benchmarkRead(b, 65536, Config{Compression: CompressionZstd, Filter: FilterColumns})
+}
+
+func BenchmarkReadFilterS2_Huge(b *testing.B) {
+	benchmarkRead(b, 65536, Config{Compression: CompressionS2, Filter: FilterColumns})
+}
+
 func BenchmarkReadPrefetchPacked_Huge(b *testing.B) {
 	config := packedConfig
 	config.Prefetch = *benchPrefetch
@@ -551,6 +563,10 @@ func BenchmarkRead_Medium(b *testing.B) {
 
 func BenchmarkRead_Small(b *testing.B) {
 	benchmarkRead(b, 1, Config{Compression: CompressionNone})
+}
+
+func BenchmarkWriteFilterS2_Huge(b *testing.B) {
+	benchmarkWrite(b, 65536, Config{Compression: CompressionS2, Filter: FilterColumns})
 }
 
 func BenchmarkWriteJournal_Huge(b *testing.B) {
@@ -1167,6 +1183,207 @@ func TestDatabase_Concurrent(t *testing.T) {
 	require.Equal(t, 100, countRecords(t, database))
 }
 
+func TestFilter_Allocations(t *testing.T) {
+	walk, ticks, loads := makeTickWalk(), make([]testTick, 2000), 20
+	for index := range ticks {
+		ticks[index] = walk.next()
+	}
+	for _, compression := range []string{CompressionS2, CompressionZstd} {
+		allocations := map[int]float64{}
+		for _, filter := range Filters() {
+			database, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
+				FileSize: 64 * QuoteSize, Type: "ticks", Filter: filter,
+				Compression: compression, CacheFiles: 1})
+			defer freeFunc()
+			require.NoError(t, err)
+			require.NoError(t, database.Write(MakeSlice(ticks)))
+			require.NoError(t, database.Sync())
+			target := make([]testTick, 10)
+			allocations[filter] = testing.AllocsPerRun(20, func() {
+				for index := range loads {
+					tick := ticks[index*len(ticks)/loads]
+					count, err := database.Read(tick.Time.Microsecond(), MakeSlice(target))
+					if err != nil || count != len(target) || target[0] != tick {
+						panic("unexpected read result")
+					}
+				}
+			})
+			freeFunc()
+		}
+		// NOTE: Loading a packed file allocates to open it; a filter must add nothing per load,
+		// the delta leaves room for the noise of the race detector.
+		require.InDelta(t, allocations[FilterNone], allocations[FilterColumns], float64(loads/2),
+			compression)
+		require.InDelta(t, allocations[FilterNone], allocations[FilterKeyColumn],
+			float64(loads/2), compression)
+	}
+}
+
+func TestFilter_Database(t *testing.T) {
+	walk, ticks := makeTickWalk(), make([]testTick, 20000)
+	for index := range ticks {
+		ticks[index] = walk.next()
+	}
+	for _, compression := range []string{CompressionZstd, CompressionS2, CompressionNone} {
+		sizes := map[int]int64{}
+		for _, filter := range Filters() {
+			path := t.TempDir()
+			database, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize,
+				FileSize: 1000 * QuoteSize, Type: "ticks", Filter: filter,
+				Compression: compression, CacheFiles: 2})
+			defer freeFunc()
+			require.NoError(t, err)
+			require.NoError(t, database.Write(MakeSlice(ticks)))
+			freeFunc()
+			for _, name := range dataNames(t, path) {
+				data, err := os.ReadFile(filepath.Join(path, name))
+				require.NoError(t, err)
+				require.GreaterOrEqual(t, len(data), HeaderSize)
+				if compression == CompressionNone {
+					require.Zero(t, binary.NativeEndian.Uint64(data[FilterOffset:]))
+				} else {
+					require.Equal(t, uint64(filter), binary.NativeEndian.Uint64(data[FilterOffset:]))
+				}
+				require.Equal(t, "ticks", typeName(data[TypeOffset:HeaderSize]))
+			}
+			database, freeFunc, err = New(path, ModeReadOnly, Config{Type: "ticks",
+				Filter: filter, CacheFiles: 8, Prefetch: 3})
+			defer freeFunc()
+			require.NoError(t, err)
+			require.Equal(t, "ticks", database.Config().Type)
+			require.Equal(t, filter, database.Config().Filter)
+			require.Equal(t, ticks, readAll(t, database))
+			status, err := database.Status()
+			require.NoError(t, err)
+			sizes[filter] = status.FileSize
+			freeFunc()
+		}
+		if compression == CompressionNone {
+			require.Equal(t, sizes[FilterNone], sizes[FilterColumns])
+		} else {
+			require.Less(t, sizes[FilterColumns], sizes[FilterNone])
+			require.Less(t, sizes[FilterKeyColumn], sizes[FilterNone])
+		}
+	}
+}
+
+func TestFilter_Errors(t *testing.T) {
+	config := Config{RecordSize: QuoteSize, FileSize: 64 * QuoteSize, Type: "ticks",
+		Filter: FilterKeyColumn, Compression: CompressionS2}
+	{
+		_, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize, Filter: 9})
+		defer freeFunc()
+		require.ErrorContains(t, err, "failed to check filter")
+		require.ErrorContains(t, err, "unsupported filter (9)")
+	}
+	{
+		_, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: 12,
+			Filter: FilterColumns})
+		defer freeFunc()
+		require.ErrorContains(t, err, "filter (1) needs records of 8-byte fields")
+	}
+	{
+		_, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
+			Type: "seventeen-letters"})
+		defer freeFunc()
+		require.ErrorContains(t, err, "failed to check data type")
+		require.ErrorContains(t, err, "is longer than 16 bytes")
+	}
+	{
+		_, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
+			Type: "ti\x00cks"})
+		defer freeFunc()
+		require.ErrorContains(t, err, "has a zero byte")
+	}
+	path := t.TempDir()
+	database, freeFunc, err := New(path, modeNew, config)
+	defer freeFunc()
+	require.NoError(t, err)
+	require.NoError(t, database.Write(MakeSlice(makeQuotes(1, 2, 3))))
+	freeFunc()
+	{
+		_, freeFunc, err := New(path, ModeReadOnly, Config{Type: "candles"})
+		defer freeFunc()
+		require.ErrorContains(t, err, "config does not match")
+	}
+	{
+		_, freeFunc, err := New(path, ModeReadOnly, Config{Filter: FilterColumns})
+		defer freeFunc()
+		require.ErrorContains(t, err, "config does not match")
+	}
+	name := filepath.Join(path, dataNames(t, path)[0])
+	data, err := os.ReadFile(name)
+	require.NoError(t, err)
+	{
+		broken := slices.Clone(data)
+		binary.NativeEndian.PutUint64(broken[FilterOffset:], 7)
+		require.NoError(t, os.WriteFile(name, broken, 0o644))
+		database, freeFunc, err := New(path, ModeReadOnly, Config{})
+		defer freeFunc()
+		require.NoError(t, err)
+		_, err = database.Read(0, MakeSlice(make([]testTick, 3)))
+		require.ErrorContains(t, err, "failed to check filter of data file")
+		require.ErrorContains(t, err, "unsupported filter (7)")
+		freeFunc()
+	}
+	{
+		broken := slices.Clone(data)
+		copy(broken[TypeOffset:HeaderSize], "candles\x00\x00")
+		require.NoError(t, os.WriteFile(name, broken, 0o644))
+		database, freeFunc, err := New(path, ModeReadOnly, Config{})
+		defer freeFunc()
+		require.NoError(t, err)
+		_, err = database.Read(0, MakeSlice(make([]testTick, 3)))
+		require.ErrorContains(t, err, "has data type 'candles', expected 'ticks'")
+		freeFunc()
+	}
+	require.NoError(t, os.WriteFile(name, data, 0o644))
+	configPath := filepath.Join(path, ConfigName)
+	text, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	require.Contains(t, string(text), "filter = 2")
+	require.Contains(t, string(text), "type = \"ticks\"")
+	require.NoError(t, os.WriteFile(configPath, []byte(strings.Replace(string(text),
+		"filter = 2", "filter = 7", 1)), 0o644))
+	{
+		_, freeFunc, err := New(path, ModeReadOnly, Config{})
+		defer freeFunc()
+		require.ErrorContains(t, err, "failed to check filter of config")
+	}
+}
+
+func TestFilter_Layout(t *testing.T) {
+	records := []uint64{10, 100, 1000, 12, 105, 990, 15, 103, 1000}
+	minus := func(value uint64) uint64 {
+		return -value
+	}
+	{
+		target := make([]uint64, len(records))
+		encodeFilter(FilterColumns, 3, MakeSlice(records).Data(), MakeSlice(target).Data())
+		require.Equal(t, []uint64{10, 2, 3, 100, 5, minus(2), 1000, minus(10), 10}, target)
+	}
+	{
+		target := make([]uint64, len(records))
+		encodeFilter(FilterKeyColumn, 3, MakeSlice(records).Data(), MakeSlice(target).Data())
+		require.Equal(t, []uint64{10, 2, 3, 100, 1000, 5, minus(10), minus(2), 10}, target)
+	}
+	walk := makeTickWalk()
+	for _, filter := range Filters()[1:] {
+		for fields := 1; fields <= 8; fields++ {
+			for _, count := range []int{0, 1, 2, 7, 100} {
+				source := make([]uint64, fields*count)
+				for index := range source {
+					source[index] = walk.random() >> (walk.random() % 64)
+				}
+				encoded, decoded := make([]uint64, len(source)), make([]uint64, len(source))
+				encodeFilter(filter, fields, MakeSlice(source).Data(), MakeSlice(encoded).Data())
+				decodeFilter(filter, fields, MakeSlice(encoded).Data(), MakeSlice(decoded).Data())
+				require.Equal(t, source, decoded)
+			}
+		}
+	}
+}
+
 func TestJournal_Crash(t *testing.T) {
 	for _, compression := range []string{CompressionNone, CompressionZstd, CompressionS2} {
 		path := t.TempDir()
@@ -1445,7 +1662,7 @@ func TestNew_Identity(t *testing.T) {
 			data, err := os.ReadFile(filepath.Join(path, name))
 			require.NoError(t, err)
 			require.Equal(t, HeaderMagic, binary.NativeEndian.Uint64(data))
-			require.Equal(t, uuid[:], data[UUIDOffset:HeaderSize])
+			require.Equal(t, uuid[:], data[UUIDOffset:FilterOffset])
 		}
 		reader, freeFunc, err := New(path, ModeReadOnly, Config{})
 		defer freeFunc()
@@ -1479,7 +1696,7 @@ func TestNew_Identity(t *testing.T) {
 			data, err := os.ReadFile(filepath.Join(path, name))
 			require.NoError(t, err)
 			require.Equal(t, PackedMagic, binary.NativeEndian.Uint64(data))
-			require.Equal(t, uuid[:], data[UUIDOffset:HeaderSize])
+			require.Equal(t, uuid[:], data[UUIDOffset:FilterOffset])
 		}
 	}
 	{
@@ -1798,9 +2015,9 @@ func TestNew_Version(t *testing.T) {
 		_, freeFunc, err := New(path, ModeReadWrite, Config{RecordSize: QuoteSize})
 		defer freeFunc()
 		require.ErrorContains(t, err, "unsupported version (2)")
-		require.ErrorContains(t, err, "expected (5)")
+		require.ErrorContains(t, err, "expected (6)")
 	}
-	config[len("version = ")] = '5'
+	config[len("version = ")] = '6'
 	require.NoError(t, os.WriteFile(filepath.Join(path, ConfigName), config, 0o644))
 	{
 		_, freeFunc, err := New(path, ModeReadOnly, Config{RecordSize: QuoteSize})
@@ -1909,7 +2126,7 @@ func testForeign(t *testing.T, config Config, magic uint64) {
 		for _, name := range dataNames(t, own) {
 			data, err := os.ReadFile(filepath.Join(own, name))
 			require.NoError(t, err)
-			require.Equal(t, uuid[:], data[UUIDOffset:HeaderSize])
+			require.Equal(t, uuid[:], data[UUIDOffset:FilterOffset])
 		}
 	}
 }

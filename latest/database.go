@@ -27,6 +27,7 @@ type database struct {
 	journal      *journal
 	path         string
 	uuid         UUID
+	dataType     [TypeSize]byte
 	log          Logger
 	mode         Mode
 	config       Config
@@ -65,12 +66,13 @@ type dataFile struct {
 const (
 	CompactDelay    = 5 * time.Second
 	CountOffset     = KeySize
-	CurrentVersion  = 5
+	CurrentVersion  = 6
 	DefaultTimeout  = time.Second
 	DefaultFileSize = 2 << 20
+	FilterOffset    = UUIDOffset + UUIDSize
 	HeadKey         = ^uint64(0)                 // NOTE: Fills a file head before live records.
 	HeaderMagic     = uint64(0x3172657378626f6d) // NOTE: Bytes "mobxser1" on little-endian.
-	HeaderSize      = UUIDOffset + UUIDSize      // NOTE: Codec magic, record count, database UUID.
+	HeaderSize      = TypeOffset + TypeSize      // NOTE: Magic, count, UUID, filter, data type.
 	KeySize         = int(unsafe.Sizeof(uint64(0)))
 	LegacyName      = "sequence.toml" // NOTE: Config of the format before version 4.
 	LockAttempts    = 3
@@ -78,6 +80,8 @@ const (
 	NameLength      = 20
 	MergeSuffix     = ".merge" + TempSuffix
 	TempSuffix      = ".tmp"
+	TypeOffset      = FilterOffset + KeySize
+	TypeSize        = 16
 	UUIDOffset      = 2 * KeySize
 )
 
@@ -247,6 +251,10 @@ func (self *database) createConfig(configPath string, config Config) error {
 		return fmt.Errorf("record size is less than key size (%v)", config.RecordSize)
 	} else if config.FileSize < config.RecordSize {
 		return fmt.Errorf("file size is less than record size (%v)", config.FileSize)
+	} else if err := checkType(config.Type); err != nil {
+		return fmt.Errorf("failed to check data type: %w", err)
+	} else if err = checkFilter(config.Filter, config.RecordSize); err != nil {
+		return fmt.Errorf("failed to check filter: %w", err)
 	}
 	config.BatchSize, config.BatchCount, config.BatchTimeout = max(config.BatchSize, 0),
 		max(config.BatchCount, 0), max(config.BatchTimeout, 0)
@@ -286,7 +294,7 @@ func (self *database) createConfig(configPath string, config Config) error {
 	} else if err = file.Close(); err != nil {
 		return fmt.Errorf("failed to close config '%v': %w", configPath, err)
 	}
-	self.config, self.uuid = config, uuid
+	self.config, self.uuid, self.dataType = config, uuid, makeDataType(config.Type)
 	return nil
 }
 
@@ -454,11 +462,17 @@ func (self *database) openFile(file *dataFile) error {
 	}
 	switch magic, count := binary.NativeEndian.Uint64(header[:]),
 		binary.NativeEndian.Uint64(header[CountOffset:]); {
-	case magic != 0 && !bytes.Equal(header[UUIDOffset:], self.uuid[:]):
-		return self.replaceForeign(file, handle, UUID(header[UUIDOffset:]))
+	case magic != 0 && !bytes.Equal(header[UUIDOffset:FilterOffset], self.uuid[:]):
+		return self.replaceForeign(file, handle, UUID(header[UUIDOffset:FilterOffset]))
+	case magic != 0 && !bytes.Equal(header[TypeOffset:], self.dataType[:]):
+		return fmt.Errorf("data file '%v' has data type '%v', expected '%v'", path,
+			typeName(header[TypeOffset:]), self.config.Type)
 	case packedMagic(magic):
 		if count > uint64(self.capacity()) {
 			return fmt.Errorf("invalid record count (%v) of data file '%v'", count, path)
+		} else if err = checkFilter(int(binary.NativeEndian.Uint64(header[FilterOffset:])),
+			self.config.RecordSize); err != nil {
+			return fmt.Errorf("failed to check filter of data file '%v': %w", path, err)
 		}
 		file.packed, file.magic, file.offset = true, magic, HeaderSize
 		file.count, file.data = int(count), nil
@@ -522,11 +536,18 @@ func (self *database) readConfig(configPath string, config Config) error {
 		return fmt.Errorf("invalid config '%v'", configPath)
 	} else if (config.FileSize != 0 && config.FileSize != self.config.FileSize) ||
 		(config.RecordSize != 0 && config.RecordSize != self.config.RecordSize) ||
-		(config.UUID != "" && config.UUID != self.config.UUID) {
+		(config.UUID != "" && config.UUID != self.config.UUID) ||
+		(config.Type != "" && config.Type != self.config.Type) ||
+		(config.Filter != FilterNone && config.Filter != self.config.Filter) {
 		return fmt.Errorf("config does not match '%v'", configPath)
 	} else if self.uuid, err = ParseUUID(self.config.UUID); err != nil {
 		return fmt.Errorf("failed to parse UUID of config '%v': %w", configPath, err)
+	} else if err = checkType(self.config.Type); err != nil {
+		return fmt.Errorf("failed to check data type of config '%v': %w", configPath, err)
+	} else if err = checkFilter(self.config.Filter, self.config.RecordSize); err != nil {
+		return fmt.Errorf("failed to check filter of config '%v': %w", configPath, err)
 	}
+	self.dataType = makeDataType(self.config.Type)
 	self.config.Log = config.Log
 	if config.BatchSize > 0 {
 		self.config.BatchSize = config.BatchSize
@@ -698,5 +719,8 @@ func (self *database) writeHeader(file *dataFile) {
 	file.dirty = true
 	binary.NativeEndian.PutUint64(file.data, HeaderMagic)
 	binary.NativeEndian.PutUint64(file.data[CountOffset:UUIDOffset], uint64(file.count))
-	copy(file.data[UUIDOffset:HeaderSize], self.uuid[:])
+	copy(file.data[UUIDOffset:FilterOffset], self.uuid[:])
+	// NOTE: A raw file keeps its records as they are, the filter works only for packed files.
+	binary.NativeEndian.PutUint64(file.data[FilterOffset:TypeOffset], FilterNone)
+	copy(file.data[TypeOffset:HeaderSize], self.dataType[:])
 }

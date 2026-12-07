@@ -23,8 +23,10 @@ type Config struct {
 	UUID             string        `toml:"uuid"`
 	Provider         string        `toml:"provider"`
 	Symbol           string        `toml:"symbol"`
+	Type             string        `toml:"type"`
 	FileSize         int           `toml:"file_size"`
 	RecordSize       int           `toml:"record_size"`
+	Filter           int           `toml:"filter"`
 	BatchSize        int           `toml:"batch_size"`
 	BatchCount       int           `toml:"batch_count"`
 	BatchTimeout     time.Duration `toml:"batch_timeout"`

@@ -39,7 +39,10 @@
 // # Compression
 //
 // Full data files are packed in the background ([Config.Compression]) with misa77ec, misa77, S2
-// or zstd. Each codec has its own levels, from the fastest to the smallest ([Levels]):
+// or zstd. A file that fills up at the end of the database is packed at once, while the next one
+// fills; several files are packed in parallel, up to [Config.CacheFiles] and the number of
+// cores. A write into a file that is being packed waits for it. Each codec has its own levels,
+// from the fastest to the smallest ([Levels]):
 //
 //   - misa77ec: fastest, better, best, misa77 levels 11, 12 and 13 (LZ and Huffman codes);
 //   - misa77: fastest, default, better, best, misa77 levels 1, 3, 5 and 6 (pure LZ);
@@ -50,11 +53,12 @@
 // [LevelBest] for misa77 and misa77ec and [LevelFastest] for S2 and zstd.
 //
 // misa77 (C++, MIT license) is built in with cgo; without cgo the default codec is S2 and a
-// data file packed with misa77 cannot be read. It packs slowly and unpacks fastest: on 2 MB
-// pages of real market ticks misa77ec at its best level packed 11 times smaller at 10 GB/s
-// of unpacking, misa77 at its best level 7.4 times smaller at 18 GB/s, while S2 read
-// 1.2–1.8 GB/s and zstd 0.8–1.4 GB/s. Its best levels pack about 2–3 MB/s. The README of the
-// module has the whole table and the report of the measurements.
+// data file packed with misa77 cannot be read. It packs slowly and unpacks fastest: in
+// databases of real market data with filter 1, misa77ec at its best level packed ticks
+// 11.1 times and candles 12.3 times and read them at 3.1–3.9 GB/s, while S2 at its fastest
+// level packed 4.4–5.5 times at 1.7–2.3 GB/s and zstd at its best level 7.9–9.7 times at
+// 1.2 GB/s. The best levels of misa77 pack 3–5 MB/s. The README of the module has the whole
+// table and the report of the measurements.
 //
 // # Filters
 //

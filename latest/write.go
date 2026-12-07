@@ -92,6 +92,11 @@ func (self *database) appendRecords(index int, data []byte) error {
 	recordSize := self.config.RecordSize
 	for len(data) != 0 {
 		if self.room(index) == 0 {
+			if index == len(self.files)-1 {
+				// NOTE: A full file at the end is not changed by appends any more, so it is
+				// packed in the background while the next one fills.
+				self.packFile(&self.files[index])
+			}
 			if err := self.createFile(index+1, self.recordKey(data, 0)); err != nil {
 				return fmt.Errorf("failed to add data file %v: %w", index+1, err)
 			}
@@ -189,7 +194,9 @@ func (self *database) mergeRecords(index int, data []byte) error {
 
 func (self *database) putRecords(index int, data []byte) error {
 	file := &self.files[index]
-	if err := self.openLazy(file); err != nil {
+	if err := self.settleFile(file); err != nil {
+		return fmt.Errorf("failed to finish storing data file: %w", err)
+	} else if err = self.openLazy(file); err != nil {
 		return fmt.Errorf("failed to open data file: %w", err)
 	} else if err = self.loadFile(file); err != nil {
 		return fmt.Errorf("failed to load data file: %w", err)

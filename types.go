@@ -59,15 +59,15 @@ const (
 	// built in (cgo), CompressionS2 at LevelFastest without cgo.
 	CompressionDefault = latest.CompressionDefault
 	// CompressionMisa77 packs full data files with misa77 levels 1 to 6 (pure LZ): slow packing,
-	// the fastest unpacking, about twice the speed of S2 and LZ4. Needs cgo.
+	// the fastest unpacking, about twice the speed of S2. Needs cgo.
 	CompressionMisa77 = latest.CompressionMisa77
 	// CompressionMisa77EC packs full data files with misa77 levels 11 to 13 (LZ and Huffman
-	// codes): slow packing, files about as small as zstd's best levels give, unpacking several
+	// codes): slow packing, files smaller than zstd's best level gives, unpacking about three
 	// times faster than zstd. Needs cgo.
 	CompressionMisa77EC = latest.CompressionMisa77EC
 	// CompressionNone keeps data files unpacked.
 	CompressionNone = latest.CompressionNone
-	// CompressionS2 packs full data files with S2: fast packing, the fastest unpacking.
+	// CompressionS2 packs full data files with S2: fast packing and fast unpacking, pure Go.
 	CompressionS2 = latest.CompressionS2
 	// CompressionZstd packs full data files with zstd: smaller files, slower unpacking.
 	CompressionZstd = latest.CompressionZstd

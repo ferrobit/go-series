@@ -19,10 +19,11 @@ type testTick struct {
 func TestCompressions_Codecs(t *testing.T) {
 	require.Equal(t, []string{CompressionNone, CompressionS2, CompressionZstd, CompressionMisa77,
 		CompressionMisa77EC}, Compressions())
-	require.Equal(t, CompressionMisa77EC, DefaultCompression())
-	require.Equal(t, LevelBest, DefaultLevel(CompressionDefault))
+	require.Contains(t, []string{CompressionMisa77EC, CompressionS2}, DefaultCompression())
+	require.Equal(t, DefaultLevel(DefaultCompression()), DefaultLevel(CompressionDefault))
+	require.Equal(t, LevelBest, DefaultLevel(CompressionMisa77EC))
 	require.Equal(t, LevelFastest, DefaultLevel(CompressionS2))
-	require.Equal(t, Levels(CompressionMisa77EC), Levels(CompressionDefault))
+	require.Equal(t, Levels(DefaultCompression()), Levels(CompressionDefault))
 	require.Equal(t, DefaultCompression(), DefaultConfig().Compression)
 }
 

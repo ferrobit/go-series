@@ -49,6 +49,10 @@ type database struct {
 	statusTask   *statusTask
 	statusHalt   chan struct{}
 	statusGroup  sync.WaitGroup
+	slots        chan *storeSlot
+	storers      sync.WaitGroup
+	storeLocker  sync.Mutex
+	stored       *sync.Cond
 }
 
 type dataFile struct {
@@ -63,6 +67,7 @@ type dataFile struct {
 	used     uint64
 	data     []byte
 	freeFunc FreeFunc
+	store    *storeJob
 }
 
 const (
@@ -257,6 +262,7 @@ func (self *database) Free() {
 	for index := range self.files {
 		self.releaseFile(&self.files[index])
 	}
+	self.storers.Wait()
 	self.files = nil
 	self.unlockDatabase()
 }
@@ -335,7 +341,9 @@ func (self *database) cutFile(index int, limit uint64) error {
 	file, recordSize := &self.files[index], self.config.RecordSize
 	if file.count == 0 {
 		return nil
-	} else if err := self.loadFile(file); err != nil {
+	} else if err := self.settleFile(file); err != nil {
+		return fmt.Errorf("failed to finish storing data file: %w", err)
+	} else if err = self.loadFile(file); err != nil {
 		return fmt.Errorf("failed to load data file: %w", err)
 	} else if self.lastKey(file) < limit {
 		return nil
@@ -363,6 +371,7 @@ func (self *database) dropFile(file *dataFile) error {
 
 func (self *database) internalNew(path string, mode Mode, config Config) error {
 	self.loaded, self.path, self.log = sync.NewCond(&self.cache), path, config.Log
+	self.stored = sync.NewCond(&self.storeLocker)
 	self.statusHalt = make(chan struct{})
 	if self.log == nil {
 		self.log = NilLogger{}

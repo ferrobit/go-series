@@ -16,11 +16,9 @@ import (
 )
 
 type packer struct {
-	encoder  *zstd.Encoder
 	decoder  *zstd.Decoder
 	buffers  [][]byte
 	packed   []byte
-	filtered []byte
 	prefetch [][]byte
 	loaded   int
 	clock    uint64
@@ -31,15 +29,15 @@ const (
 	// built in (cgo), CompressionS2 at LevelFastest without cgo.
 	CompressionDefault = "default"
 	// CompressionMisa77 packs full data files with misa77 levels 1 to 6 (pure LZ): slow packing,
-	// the fastest unpacking, about twice the speed of S2 and LZ4. Needs cgo.
+	// the fastest unpacking, about twice the speed of S2. Needs cgo.
 	CompressionMisa77 = "misa77"
 	// CompressionMisa77EC packs full data files with misa77 levels 11 to 13 (LZ and Huffman
-	// codes): slow packing, files about as small as zstd's best levels give, unpacking several
+	// codes): slow packing, files smaller than zstd's best level gives, unpacking about three
 	// times faster than zstd. Needs cgo.
 	CompressionMisa77EC = "misa77ec"
 	// CompressionNone keeps data files unpacked.
 	CompressionNone = "none"
-	// CompressionS2 packs full data files with S2: fast packing, the fastest unpacking.
+	// CompressionS2 packs full data files with S2: fast packing and fast unpacking, pure Go.
 	CompressionS2 = "s2"
 	// CompressionZstd packs full data files with zstd: smaller files, slower unpacking.
 	CompressionZstd = "zstd"
@@ -218,10 +216,10 @@ func (self *database) decodeRecords(magic uint64, source, target []byte) ([]byte
 	}
 }
 
-func (self *database) encodeRecords(magic uint64, header, records []byte) ([]byte, error) {
-	packer := self.getPacker()
+func (self *database) encodeRecords(slot *storeSlot, magic uint64, header,
+	records []byte) ([]byte, error) {
 	if magic == PackedMagic {
-		return packer.encoder.EncodeAll(records, header), nil
+		return slot.getEncoder(self.config.CompressionLevel).EncodeAll(records, header), nil
 	}
 	level, bound := 0, s2.MaxEncodedLen(len(records))
 	if magic == Misa77Magic {
@@ -255,7 +253,8 @@ func (self *database) encodeRecords(magic uint64, header, records []byte) ([]byt
 }
 
 func (self *database) evictFile(file *dataFile) error {
-	if err := self.storeFile(file, self.dataPath(file.name)); err != nil {
+	self.packFile(file)
+	if err := self.settleFile(file); err != nil {
 		return fmt.Errorf("failed to store data file: %w", err)
 	}
 	self.releaseFile(file)
@@ -263,13 +262,10 @@ func (self *database) evictFile(file *dataFile) error {
 }
 
 func (self *database) flushFiles() error {
-	var result error
 	for index := range self.files {
-		if file := &self.files[index]; file.packed && file.dirty && file.data != nil {
-			result = errors.Join(result, self.storeFile(file, self.dataPath(file.name)))
-		}
+		self.packFile(&self.files[index])
 	}
-	return result
+	return self.settleFiles()
 }
 
 func (self *database) getBuffer() []byte {
@@ -280,11 +276,8 @@ func (self *database) getBuffer() []byte {
 
 func (self *database) getPacker() *packer {
 	if self.packer == nil {
-		level, _ := encoderLevel(self.config.CompressionLevel)
-		encoder, _ := zstd.NewWriter(nil, zstd.WithEncoderLevel(level),
-			zstd.WithEncoderConcurrency(1), zstd.WithZeroFrames(true))
 		decoder, _ := zstd.NewReader(nil, zstd.WithDecoderConcurrency(2))
-		self.packer = &packer{encoder: encoder, decoder: decoder}
+		self.packer = &packer{decoder: decoder}
 	}
 	return self.packer
 }
@@ -371,6 +364,9 @@ func (self *database) putBuffer(buffer []byte) {
 }
 
 func (self *database) releaseFile(file *dataFile) {
+	// NOTE: A background store reads the buffer of the file, so it ends first; a failed one is
+	// only logged, the records of a released file are not needed any more.
+	_ = self.report(self.settleFile(file))
 	if !file.packed {
 		file.freeFunc()
 		file.freeFunc = NilFreeFunc
@@ -380,35 +376,26 @@ func (self *database) releaseFile(file *dataFile) {
 	}
 }
 
+func (self *database) settleFiles() error {
+	var result error
+	for index := range self.files {
+		result = errors.Join(result, self.settleFile(&self.files[index]))
+	}
+	return result
+}
+
 func (self *database) storeFile(file *dataFile, path string) error {
 	if !file.packed || !file.dirty || file.data == nil {
 		return nil
 	}
-	packer, records, magic := self.getPacker(), self.records(file), file.magic
-	if self.compressing() {
-		magic = self.codecMagic()
+	job, slots := self.makeStoreJob(file, path), self.storeSlots()
+	slot := <-slots
+	err := self.packJob(slot, job)
+	slots <- slot
+	if err != nil {
+		return err
 	}
-	if filter := self.config.Filter; filter != FilterNone {
-		packer.filtered = resizeBuffer(packer.filtered, self.config.FileSize)
-		target := packer.filtered[:len(records)]
-		encodeFilter(filter, self.config.RecordSize/FieldSize, records, target)
-		records = target
-	}
-	header := packer.packed[:0]
-	header = binary.NativeEndian.AppendUint64(header, magic)
-	header = binary.NativeEndian.AppendUint64(header, uint64(file.count))
-	header = append(header, self.uuid[:]...)
-	header = binary.NativeEndian.AppendUint64(header, uint64(self.config.Filter))
-	header = append(header, self.dataType[:]...)
-	if packed, err := self.encodeRecords(magic, header, records); err != nil {
-		return fmt.Errorf("failed to pack data file '%v': %w", path, err)
-	} else {
-		packer.packed = packed
-	}
-	if err := writeFile(path, self.journal != nil, packer.packed); err != nil {
-		return fmt.Errorf("failed to write packed data file '%v': %w", path, err)
-	}
-	file.magic, file.dirty = magic, false
+	file.magic, file.dirty = job.magic, false
 	return nil
 }
 

@@ -182,6 +182,11 @@ func (self *database) mergeFiles(first, last int) (dataFile, error) {
 }
 
 func (self *database) replaceFiles(first, last int, merged dataFile) error {
+	// NOTE: A background store of a replaced file would write over the merged one; its records
+	// are in the merged file, so a failed store is only logged.
+	for index := first; index < last; index++ {
+		_ = self.report(self.settleFile(&self.files[index]))
+	}
 	path := self.dataPath(merged.name)
 	if err := os.Rename(path+MergeSuffix, path); err != nil {
 		self.releaseFile(&merged)

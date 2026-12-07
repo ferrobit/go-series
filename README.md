@@ -18,7 +18,8 @@ crashes.
 - Inserts and overwrites anywhere in the key range, not only appends.
 - Zero allocations in `Read`, `Write` and batches of raw files.
 - misa77, S2 or zstd packing of full files in the background, prefetch of the next files on
-  reads. misa77 (C++ through cgo) unpacks market data at 10–18 GB/s, 5–9 times faster than S2.
+  reads. misa77ec (C++ through cgo) packs market data 11–12 times and reads it up to twice as
+  fast as S2.
 - Filters that turn records into columns of differences before packing: ticks pack 1.4 to 2
   times smaller.
 - Optional write-ahead journal with crash recovery.
@@ -128,7 +129,7 @@ before the error check.
 | `Compression` | `misa77ec` | `none`, `s2`, `zstd`, `misa77` or `misa77ec`; `s2` without cgo. |
 | `CompressionLevel` | by codec | A level of the codec (below); `best` for misa77, `fastest` else. |
 | `CompressionDelay` | 5 s | A changed file is packed and stored after this delay. |
-| `CacheFiles` | 16 | Unpacked files kept in memory. |
+| `CacheFiles` | 16 | Unpacked files kept in memory; as many are packed in parallel (up to cores). |
 | `Prefetch` | auto (`-1`) | Files unpacked ahead of a sequential read; `0` is off. |
 | `BatchSize` | file size | Bytes in a batch before a background flush. |
 | `BatchCount` | — | Records in a batch before a background flush. |
@@ -164,6 +165,13 @@ passes. Runs differ by up to 30%.
 | `zstd` | `default` | 7.3x | 8.2x | 270–300 | 800–880 |
 | `zstd` | `better` | 6.7x | 8.4x | 240–305 | 855–930 |
 | `zstd` | `best` | 7.8x | 9.7x | 85–94 | 1030–1360 |
+| `misa77ec` | `fastest` | 9.5x | 10.9x | 87–106 | 2815–3259 |
+| `misa77ec` | `better` | 10.0x | 11.5x | 12–19 | 3007–3121 |
+| `misa77ec` | `best` | 11.1x | 12.3x | 3–4 | 3112–3900 |
+| `misa77` | `fastest` | 4.1x | 4.5x | 532–600 | 2738–3394 |
+| `misa77` | `default` | 4.8x | 4.4x | 228–264 | 2855–2959 |
+| `misa77` | `better` | 6.4x | 6.1x | 27–30 | 3470–4605 |
+| `misa77` | `best` | 7.4x | 8.1x | 4–5 | 2681–4219 |
 
 - Unpacking does not depend on the level: S2 reads 1.2–1.8 GB/s, zstd 0.8–1.4 GB/s at every level.
   A higher level is often read even faster, since there are fewer bytes to unpack.
@@ -172,9 +180,18 @@ passes. Runs differ by up to 30%.
 - S2 unpacks 1.1–2 times faster than zstd, zstd packs 1.4–1.7 times smaller.
 - S2 and zstd are pure Go (`klauspost/compress`, no cgo); the decoders have assembly for amd64
   and arm64.
-- misa77 (C++ through cgo) at its best levels, measured in lzbench on the same files: misa77ec
-  packs ticks 11.2 times (filter `2`) and candles 12.4 times (filter `1`) and unpacks about
-  10 GB/s; misa77 packs about 7.2 times and unpacks about 18 GB/s. Both pack 3–5 MB/s.
+- The misa77 rows are from a later run on a month of EURUSD ticks (6.5 M) and the same candles;
+  there S2 `fastest` packed ticks 4.4 times and zstd `best` 7.9 times, as on USDJPY.
+- misa77 and misa77ec (C++ through cgo) read 2.7–4.6 GB/s: 1.2–2.6 times faster than S2
+  `fastest` and 2.2–3.9 times faster than zstd `best`. misa77ec `best` packs 2.2–2.5 times
+  smaller than S2 `fastest` and 1.3–1.4 times smaller than zstd `best`, but packs only 3–4 MB/s
+  in one thread: about 0.6 s for a file of 2 MiB.
+- Packing columns are one file at a time. Files are packed in parallel now: on 4 cores 100 MB
+  of ticks were written with misa77ec `best` at 8.1 MB/s instead of 2.0, with `fastest` at
+  206 MB/s instead of 60.
+- With misa77ec `best` filter `2` packs ticks smaller than filter `1` (11.9 times against 11.1);
+  on candles filter `1` stays better (12.3 against 10.5).
+- Alone, in lzbench, the misa77 codec unpacks these files at 10–18 GB/s.
 - The study of about 40 codecs and levels with every filter, and how to run it again:
   [docs/codecs.md](docs/codecs.md).
 
@@ -230,6 +247,10 @@ refused, so it has to be created again.
 - Inside the owner a `Database` is safe for concurrent use: reads run in parallel, writes are
   serialized. A `Batch` is safe for concurrent use as well.
 - A background goroutine stores packed files and merges half-empty ones; `Free` stops it.
+- A full file at the end is packed in its own goroutine while the next one fills: up to
+  `CacheFiles` files, but not more than the cores, are packed at once. A write into a file that is
+  being packed, its eviction, `Sync` and `Free` wait for it. misa77ec `best` needs about 90 MB of
+  memory for each file packed at once.
 
 ## Performance
 Records of 24 bytes (`uint64` key and two `float64`), sequential keys, a database of 64 files.

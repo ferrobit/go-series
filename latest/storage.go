@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/klauspost/compress/s2"
@@ -38,6 +39,29 @@ const (
 	PackedMagic             = uint64(0x6474737a78626f6d) // NOTE: Bytes "mobxzstd" on little-endian.
 	S2Magic                 = uint64(0x3273327378626f6d) // NOTE: Bytes "mobxs2s2" on little-endian.
 )
+
+// NOTE: The levels of a codec from the fastest to the smallest. S2 has three (Encode,
+// EncodeBetter, EncodeBest); zstd has four, about zstd levels 1, 3, 7 and 11.
+func Levels(compression string) []string {
+	switch compression {
+	case CompressionS2, CompressionDefault:
+		return []string{LevelFastest, LevelBetter, LevelBest}
+	case CompressionZstd:
+		return []string{LevelFastest, LevelDefault, LevelBetter, LevelBest}
+	}
+	return nil
+}
+
+func checkLevel(compression, level string) error {
+	levels := Levels(compression)
+	if compression == CompressionNone {
+		levels = Levels(CompressionZstd)
+	}
+	if !slices.Contains(levels, level) {
+		return fmt.Errorf("unsupported compression level '%v' of '%v'", level, compression)
+	}
+	return nil
+}
 
 func encoderLevel(level string) (zstd.EncoderLevel, error) {
 	switch level {

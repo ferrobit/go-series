@@ -147,10 +147,14 @@ func applyCompression(target *Config, source Config) error {
 	if target.Compression == CompressionDefault {
 		target.Compression = CompressionS2
 	}
+	if target.Compression == CompressionS2 && target.CompressionLevel == LevelDefault {
+		// NOTE: The default of S2 is its fastest level, older configs may name it so.
+		target.CompressionLevel = LevelFastest
+	}
 	if target.Compression != CompressionNone && target.Compression != CompressionZstd &&
 		target.Compression != CompressionS2 {
 		return fmt.Errorf("unsupported compression '%v'", target.Compression)
-	} else if _, err := encoderLevel(target.CompressionLevel); err != nil {
+	} else if err := checkLevel(target.Compression, target.CompressionLevel); err != nil {
 		return fmt.Errorf("failed to check compression level: %w", err)
 	}
 	return nil

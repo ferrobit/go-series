@@ -77,6 +77,10 @@ func Filters() []int {
 	return latest.Filters()
 }
 
+func Levels(compression string) []string {
+	return latest.Levels(compression)
+}
+
 func MakeRawSlice(data []byte, size int) Slice {
 	return types.MakeRawSlice(data, size)
 }

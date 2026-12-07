@@ -97,6 +97,7 @@ before the error check.
 | `Config() Config` | The effective configuration. |
 | `Free()` | Flushes, stops the background work and unlocks the database. |
 | `DefaultConfig()`, `ValidateConfig(config)` | The recommended configuration and its check. |
+| `Levels(compression)` | Levels of a codec from the fastest to the smallest. |
 | `Benchmark(ctx, path, options, progressFunc)` | Picks the fastest configuration for this disk. |
 
 ### Modes
@@ -117,7 +118,7 @@ before the error check.
 | `Filter` | `0` | Filter of packed files: `0` none, `1` columns, `2` key column. Stored. |
 | `FileSize` | 2 MiB | Size of one data file. Stored. |
 | `Compression` | `s2` | `none`, `s2` or `zstd` for full files. |
-| `CompressionLevel` | `fastest` | `fastest`, `default`, `better`, `best`. |
+| `CompressionLevel` | `fastest` | A level of the codec (below); `default` of `s2` is `fastest`. |
 | `CompressionDelay` | 5 s | A changed file is packed and stored after this delay. |
 | `CacheFiles` | 16 | Unpacked files kept in memory. |
 | `Prefetch` | auto (`-1`) | Files unpacked ahead of a sequential read; `0` is off. |
@@ -128,6 +129,15 @@ before the error check.
 | `JournalSize` | 64 MiB | The journal is checkpointed at this size. |
 | `UUID`, `Provider`, `Symbol` | — | Identity and free-form labels stored in `series.toml`. |
 | `Log` | none | A `Logger` (`Debug`, `Error`, `Info`, `Warn`) for warnings and background errors. |
+
+### Compression levels
+| Codec | Levels | Meaning |
+|---|---|---|
+| `s2` | `fastest`, `better`, `best` | `Encode`, `EncodeBetter`, `EncodeBest` |
+| `zstd` | `fastest`, `default`, `better`, `best` | about zstd levels 1, 3, 7 and 11 |
+
+A higher level packs smaller and writes slower; reading speed hardly depends on it. Data files do
+not name the level: a new level applies to files packed from then on, old files stay readable.
 
 ## Filters
 A filter rearranges the records of a file before it is packed and restores them after

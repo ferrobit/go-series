@@ -1059,6 +1059,8 @@ func TestCompression_Modes(t *testing.T) {
 		_, err := encoderLevel(level)
 		require.NoError(t, err)
 	}
+	_, err = encoderLevel("turbo")
+	require.ErrorContains(t, err, "unsupported compression level")
 	{
 		name := filepath.Join(path, dataNames(t, path)[0])
 		data, err := os.ReadFile(name)
@@ -1590,6 +1592,57 @@ func TestJournal_Overlap(t *testing.T) {
 		require.Equal(t, []uint64{10, 20, 30, 40}, quoteKeys(readAll(t, recovered)))
 		require.Equal(t, []string{makeFileName(10), makeFileName(30)}, dataNames(t, path))
 		freeFunc()
+	}
+}
+
+func TestLevels_Codecs(t *testing.T) {
+	require.Equal(t, []string{LevelFastest, LevelBetter, LevelBest}, Levels(CompressionS2))
+	require.Equal(t, []string{LevelFastest, LevelDefault, LevelBetter, LevelBest},
+		Levels(CompressionZstd))
+	require.Equal(t, Levels(CompressionS2), Levels(CompressionDefault))
+	require.Empty(t, Levels(CompressionNone))
+	walk, ticks := makeTickWalk(), make([]testTick, 3000)
+	for index := range ticks {
+		ticks[index] = walk.next()
+	}
+	for _, compression := range []string{CompressionS2, CompressionZstd} {
+		sizes := []int64{}
+		for _, level := range Levels(compression) {
+			path := t.TempDir()
+			database, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize,
+				FileSize: 1000 * QuoteSize, Compression: compression, CompressionLevel: level})
+			defer freeFunc()
+			require.NoError(t, err)
+			require.NoError(t, database.Write(MakeSlice(ticks)))
+			freeFunc()
+			database, freeFunc, err = New(path, ModeReadOnly, Config{})
+			defer freeFunc()
+			require.NoError(t, err)
+			require.Equal(t, level, database.Config().CompressionLevel)
+			require.Equal(t, ticks, readAll(t, database))
+			status, err := database.Status()
+			require.NoError(t, err)
+			sizes = append(sizes, status.FileSize)
+			freeFunc()
+		}
+		require.Less(t, sizes[len(sizes)-1], sizes[0])
+	}
+	{
+		database, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
+			Compression: CompressionS2, CompressionLevel: LevelDefault})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, LevelFastest, database.Config().CompressionLevel)
+	}
+	{
+		_, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
+			Compression: CompressionNone, CompressionLevel: LevelDefault})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.ErrorContains(t, ValidateConfig(Config{Compression: CompressionZstd,
+			CompressionLevel: "turbo"}), "unsupported compression level 'turbo' of 'zstd'")
+		require.ErrorContains(t, ValidateConfig(Config{Compression: CompressionNone,
+			CompressionLevel: "turbo"}), "unsupported compression level")
 	}
 }
 

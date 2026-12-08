@@ -3,7 +3,6 @@ package latest
 import (
 	"encoding/binary"
 	"fmt"
-	"runtime"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -19,9 +18,7 @@ type storeJob struct {
 }
 
 type storeSlot struct {
-	encoder  *zstd.Encoder
-	filtered []byte
-	packed   []byte
+	encoders map[string]*zstd.Encoder
 }
 
 func (self *database) makeStoreJob(file *dataFile, path string) *storeJob {
@@ -39,7 +36,7 @@ func (self *database) packFile(file *dataFile) {
 	}
 	// NOTE: The job reads the buffer of the file, so the file is not changed or released until
 	// settleFile has waited for it.
-	job, slots := self.makeStoreJob(file, self.dataPath(file.name)), self.storeSlots()
+	job, slots := self.makeStoreJob(file, self.dataPath(file.name)), pool.storeSlots()
 	file.store = job
 	self.storers.Go(func() {
 		slot := <-slots
@@ -52,26 +49,32 @@ func (self *database) packFile(file *dataFile) {
 	})
 }
 
+// NOTE: The buffers of a pack come from the scratch of the pool and go back to it: a slot keeps
+// no memory between packs.
 func (self *database) packJob(slot *storeSlot, job *storeJob) error {
-	records := job.records
+	records, filtered, packed := job.records, pool.takeScratch(), pool.takeScratch()
+	defer func() {
+		pool.putScratch(filtered)
+		pool.putScratch(packed)
+	}()
 	if filter := self.config.Filter; filter != FilterNone {
-		slot.filtered = resizeBuffer(slot.filtered, self.config.FileSize)
-		target := slot.filtered[:len(records)]
+		filtered = resizeBuffer(filtered, self.config.FileSize)
+		target := filtered[:len(records)]
 		encodeFilter(filter, self.config.RecordSize/FieldSize, records, target)
 		records = target
 	}
-	header := slot.packed[:0]
+	header := packed[:0]
 	header = binary.NativeEndian.AppendUint64(header, job.magic)
 	header = binary.NativeEndian.AppendUint64(header, uint64(job.count))
 	header = append(header, self.uuid[:]...)
 	header = binary.NativeEndian.AppendUint64(header, uint64(self.config.Filter))
 	header = append(header, self.dataType[:]...)
-	if packed, err := self.encodeRecords(slot, job.magic, header, records); err != nil {
+	if result, err := self.encodeRecords(slot, job.magic, header, records); err != nil {
 		return fmt.Errorf("failed to pack data file '%v': %w", job.path, err)
 	} else {
-		slot.packed = packed
+		packed = result
 	}
-	if err := writeFile(job.path, job.durable, slot.packed); err != nil {
+	if err := writeFile(job.path, job.durable, packed); err != nil {
 		return fmt.Errorf("failed to write packed data file '%v': %w", job.path, err)
 	}
 	return nil
@@ -95,24 +98,17 @@ func (self *database) settleFile(file *dataFile) error {
 	return nil
 }
 
-func (self *database) storeSlots() chan *storeSlot {
-	if self.slots == nil {
-		// NOTE: A slot per cached file packs every file of the cache at once, but no more
-		// than the cores can run.
-		count := max(min(self.config.CacheFiles, runtime.GOMAXPROCS(0)), 1)
-		self.slots = make(chan *storeSlot, count)
-		for range count {
-			self.slots <- &storeSlot{}
-		}
-	}
-	return self.slots
-}
-
+// NOTE: The slots are shared by all databases, so a slot keeps an encoder for every zstd level.
 func (self *storeSlot) getEncoder(level string) *zstd.Encoder {
-	if self.encoder == nil {
+	result, ok := self.encoders[level]
+	if !ok {
 		value, _ := encoderLevel(level)
-		self.encoder, _ = zstd.NewWriter(nil, zstd.WithEncoderLevel(value),
+		result, _ = zstd.NewWriter(nil, zstd.WithEncoderLevel(value),
 			zstd.WithEncoderConcurrency(1), zstd.WithZeroFrames(true))
+		if self.encoders == nil {
+			self.encoders = make(map[string]*zstd.Encoder)
+		}
+		self.encoders[level] = result
 	}
-	return self.encoder
+	return result
 }

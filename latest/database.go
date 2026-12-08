@@ -49,7 +49,6 @@ type database struct {
 	statusTask   *statusTask
 	statusHalt   chan struct{}
 	statusGroup  sync.WaitGroup
-	slots        chan *storeSlot
 	storers      sync.WaitGroup
 	storeLocker  sync.Mutex
 	stored       *sync.Cond
@@ -264,6 +263,7 @@ func (self *database) Free() {
 	}
 	self.storers.Wait()
 	self.files = nil
+	pool.leave(self)
 	self.unlockDatabase()
 }
 
@@ -416,10 +416,12 @@ func (self *database) internalNew(path string, mode Mode, config Config) error {
 	} else if err = self.readConfig(configPath, config); err == nil && mode&ModeTruncate != 0 {
 		err = self.truncate()
 	}
-	var pending []byte
 	if err != nil {
 		return fmt.Errorf("failed to prepare database '%v': %w", path, err)
-	} else if err = self.signLock(); err != nil {
+	}
+	pool.join(self)
+	var pending []byte
+	if err = self.signLock(); err != nil {
 		return fmt.Errorf("failed to sign lock file: %w", err)
 	} else if pending, err = self.pendingJournal(); err != nil {
 		return fmt.Errorf("failed to check journal: %w", err)

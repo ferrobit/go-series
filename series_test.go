@@ -27,6 +27,24 @@ func TestCompressions_Codecs(t *testing.T) {
 	require.Equal(t, DefaultCompression(), DefaultConfig().Compression)
 }
 
+func TestMemory_Limit(t *testing.T) {
+	defer SetMemoryLimit(DefaultMemoryLimit)
+	require.Equal(t, MemoryStatus{Limit: DefaultMemoryLimit}, Memory())
+	size := int(unsafe.Sizeof(testTick{}))
+	database, freeFunc, err := New(filepath.Join(t.TempDir(), "db"), ModeReadWrite|ModeCreate,
+		Config{RecordSize: size, FileSize: 64 * size, CacheFiles: 4})
+	defer freeFunc()
+	require.NoError(t, err)
+	SetMemoryLimit(1 << 20)
+	status := Memory()
+	require.Equal(t, int64(1<<20), status.Limit)
+	require.Equal(t, 1, status.Databases)
+	require.Positive(t, status.Need)
+	require.NoError(t, database.Sync())
+	freeFunc()
+	require.Equal(t, MemoryStatus{Limit: 1 << 20}, Memory())
+}
+
 func TestNew_Versions(t *testing.T) {
 	size := int(unsafe.Sizeof(testTick{}))
 	{

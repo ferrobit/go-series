@@ -16,12 +16,9 @@ import (
 )
 
 type packer struct {
-	decoder  *zstd.Decoder
-	buffers  [][]byte
-	packed   []byte
-	prefetch [][]byte
-	loaded   int
-	clock    uint64
+	decoder *zstd.Decoder
+	loaded  int
+	clock   uint64
 }
 
 const (
@@ -292,8 +289,9 @@ func (self *database) loadFile(file *dataFile) error {
 	if self.waitLoading(file); file.data != nil {
 		return nil
 	}
-	data := self.takeBuffer()
-	if err := self.unpackRecords(file, &packer.packed, data); err != nil {
+	data, packed := self.takeBuffer(), pool.takeScratch()
+	err := self.unpackRecords(file, &packed, data)
+	if pool.putScratch(packed); err != nil {
 		self.putBuffer(data)
 		return err
 	}
@@ -357,14 +355,9 @@ func (self *database) unpackRecords(file *dataFile, packed *[]byte, data []byte)
 	return nil
 }
 
-// NOTE: Parallel reads take more buffers than the cache holds; the pool keeps no more than the
-// cache, the rest goes to the garbage collector.
 func (self *database) putBuffer(buffer []byte) {
-	packer := self.getPacker()
-	if len(packer.buffers) < max(self.config.CacheFiles, 1) {
-		packer.buffers = append(packer.buffers, buffer)
-	}
-	packer.loaded--
+	pool.put(self, buffer)
+	self.getPacker().loaded--
 }
 
 func (self *database) releaseFile(file *dataFile) {
@@ -392,7 +385,7 @@ func (self *database) storeFile(file *dataFile, path string) error {
 	if !file.packed || !file.dirty || file.data == nil {
 		return nil
 	}
-	job, slots := self.makeStoreJob(file, path), self.storeSlots()
+	job, slots := self.makeStoreJob(file, path), pool.storeSlots()
 	slot := <-slots
 	err := self.packJob(slot, job)
 	slots <- slot
@@ -404,14 +397,8 @@ func (self *database) storeFile(file *dataFile, path string) error {
 }
 
 func (self *database) takeBuffer() []byte {
-	packer := self.getPacker()
-	packer.loaded++
-	if length := len(packer.buffers); length != 0 {
-		result := packer.buffers[length-1]
-		packer.buffers = packer.buffers[:length-1]
-		return result
-	}
-	return make([]byte, HeaderSize+self.config.FileSize)
+	self.getPacker().loaded++
+	return pool.take(self, HeaderSize+self.config.FileSize)
 }
 
 func (self *database) trimCache() error {
@@ -419,7 +406,7 @@ func (self *database) trimCache() error {
 		return nil
 	}
 	var result error
-	for self.packer.loaded > max(self.config.CacheFiles, 1) {
+	for limit := pool.cacheFiles(self); self.packer.loaded > limit; {
 		victim := -1
 		for index := range self.files {
 			if file := &self.files[index]; file.packed && file.data != nil &&

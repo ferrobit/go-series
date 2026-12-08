@@ -40,9 +40,9 @@
 //
 // Full data files are packed in the background ([Config.Compression]) with misa77ec, misa77, S2
 // or zstd. A file that fills up at the end of the database is packed at once, while the next one
-// fills; several files are packed in parallel, up to [Config.CacheFiles] and the number of
-// cores. A write into a file that is being packed waits for it. Each codec has its own levels,
-// from the fastest to the smallest ([Levels]):
+// fills; several files are packed in parallel, up to the number of cores for all databases of
+// the process together. A write into a file that is being packed waits for it. Each codec has
+// its own levels, from the fastest to the smallest ([Levels]):
 //
 //   - misa77ec: fastest, better, best, misa77 levels 11, 12 and 13 (LZ and Huffman codes);
 //   - misa77: fastest, default, better, best, misa77 levels 1, 3, 5 and 6 (pure LZ);
@@ -80,4 +80,14 @@
 // One owner at a time: [New] takes an exclusive lock on series.lock, and a second New on the
 // same folder fails, in this process or another one. Inside the owner a [Database] and a
 // [Batch] are safe for concurrent use: reads run in parallel, writes are serialized.
+//
+// # Memory
+//
+// The open databases of a process share one pool of memory. Each keeps up to [Config.CacheFiles]
+// unpacked files; the pool caps them all together at [SetMemoryLimit], 1 GiB by default
+// ([DefaultMemoryLimit]). Over the limit every database keeps its part of it, in proportion to
+// its cache, but at least two files, and reads ahead less. The limit is soft: a read never waits
+// for memory, the database that reads gives back its oldest files at once and the others in the
+// background. Free buffers, buffers of packed files and the packing slots are shared as well and
+// go back when the last database closes. [Memory] tells what the pool holds.
 package series

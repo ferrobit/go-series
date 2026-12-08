@@ -108,6 +108,7 @@ before the error check.
 | `Levels(compression)` | Levels of a codec from the fastest to the smallest. |
 | `DefaultLevel(compression)` | The level an empty `CompressionLevel` means for a codec. |
 | `Benchmark(ctx, path, options, progressFunc)` | Picks the fastest configuration for this disk. |
+| `SetMemoryLimit(limit)`, `Memory()` | The memory limit of all open databases and what they hold. |
 
 ### Modes
 | Mode | Meaning |
@@ -129,7 +130,7 @@ before the error check.
 | `Compression` | `misa77ec` | `none`, `s2`, `zstd`, `misa77` or `misa77ec`; `s2` without cgo. |
 | `CompressionLevel` | by codec | A level of the codec (below); `best` for misa77, `fastest` else. |
 | `CompressionDelay` | 5 s | A changed file is packed and stored after this delay. |
-| `CacheFiles` | 16 | Unpacked files kept in memory; as many are packed in parallel (up to cores). |
+| `CacheFiles` | 16 | Unpacked files kept in memory, within the memory limit of all databases. |
 | `Prefetch` | auto (`-1`) | Files unpacked ahead of a sequential read; `0` is off. |
 | `BatchSize` | file size | Bytes in a batch before a background flush. |
 | `BatchCount` | — | Records in a batch before a background flush. |
@@ -247,14 +248,18 @@ refused, so it has to be created again.
 - Inside the owner a `Database` is safe for concurrent use: reads run in parallel, writes are
   serialized. A `Batch` is safe for concurrent use as well.
 - A background goroutine stores packed files and merges half-empty ones; `Free` stops it.
-- A full file at the end is packed in its own goroutine while the next one fills: up to
-  `CacheFiles` files, but not more than the cores, are packed at once. A write into a file that is
-  being packed, its eviction, `Sync` and `Free` wait for it. misa77ec `best` needs about 90 MB of
-  memory for each file packed at once.
-- Memory of an open database: up to `CacheFiles` unpacked files, a pool of as many free buffers
-  and up to `CacheFiles / 2` buffers of packed files for the read-ahead. Parallel reads may take
-  more for a while; what they took beyond the pools goes to the garbage collector. `Free` gives
-  all of it back.
+- A full file at the end is packed in its own goroutine while the next one fills. All databases
+  of the process share the packing slots: no more files than cores are packed at once. A write
+  into a file that is being packed, its eviction, `Sync` and `Free` wait for it. misa77ec `best`
+  needs about 90 MB of memory for each file packed at once.
+- Memory: the open databases of a process share one pool. Each keeps up to `CacheFiles` unpacked
+  files; together they keep no more than `SetMemoryLimit` allows, 1 GiB by default. Over the
+  limit every database keeps its part of it, in proportion to `CacheFiles`, but at least two
+  files, and reads ahead less. The limit is soft: a read never waits for memory; the database
+  that reads gives back its oldest files at once, the others in the background. Free buffers
+  (up to a sixteenth of the limit), 4 buffers of packed files and the packing slots are shared
+  too; they go back when the last database closes. `Memory()` tells the limit, the need of the
+  open databases, the cached files and the buffers kept. Databases of format 5 keep their own.
 
 ## Performance
 Records of 24 bytes (`uint64` key and two `float64`), sequential keys, a database of 64 files.

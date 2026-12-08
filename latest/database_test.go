@@ -366,6 +366,15 @@ func evictDatabase(tb testing.TB, engine *database) {
 	}
 }
 
+func loadedFiles(engine *database) int {
+	engine.cache.Lock()
+	defer engine.cache.Unlock()
+	if engine.packer == nil {
+		return 0
+	}
+	return engine.packer.loaded
+}
+
 func fillDatabase(tb testing.TB, database Database, count int, step uint64) {
 	source := make([]testTick, 1<<16)
 	for key := uint64(0); count > 0; count -= len(source) {
@@ -1767,6 +1776,78 @@ func TestLevels_Codecs(t *testing.T) {
 	}
 }
 
+func TestMemory_Close(t *testing.T) {
+	require.Equal(t, MemoryStatus{Limit: DefaultMemoryLimit}, Memory())
+	keys, size := make([]uint64, 64*12), int64(HeaderSize+64*QuoteSize)
+	for index := range keys {
+		keys[index] = uint64(index + 1)
+	}
+	database, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
+		FileSize: 64 * QuoteSize, Compression: CompressionS2, CacheFiles: 4, Prefetch: 2})
+	defer freeFunc()
+	require.NoError(t, err)
+	require.NoError(t, database.Write(MakeSlice(makeQuotes(keys...))))
+	require.NoError(t, database.Sync())
+	evictDatabase(t, internalOf(database))
+	require.Equal(t, keys, quoteKeys(readAll(t, database)))
+	internalOf(database).prefetchers.Wait()
+	status := Memory()
+	require.Equal(t, 1, status.Databases)
+	require.Equal(t, 4*size, status.Need)
+	require.Equal(t, int64(loadedFiles(internalOf(database)))*size, status.Cached)
+	require.Positive(t, status.Cached)
+	require.LessOrEqual(t, status.Free, 2*size)
+	require.Equal(t, max(runtime.GOMAXPROCS(0), 1), status.Slots)
+	freeFunc()
+	require.Equal(t, MemoryStatus{Limit: DefaultMemoryLimit}, Memory())
+}
+
+func TestMemory_Limit(t *testing.T) {
+	defer SetMemoryLimit(DefaultMemoryLimit)
+	keys, size := make([]uint64, 64*12), int64(HeaderSize+64*QuoteSize)
+	for index := range keys {
+		keys[index] = uint64(index + 1)
+	}
+	engines := make([]*database, 2)
+	for index := range engines {
+		database, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
+			FileSize: 64 * QuoteSize, Compression: CompressionS2, CacheFiles: 8})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.NoError(t, database.Write(MakeSlice(makeQuotes(keys...))))
+		require.NoError(t, database.Sync())
+		evictDatabase(t, internalOf(database))
+		require.Equal(t, keys, quoteKeys(readAll(t, database)))
+		engines[index] = internalOf(database)
+	}
+	require.Equal(t, 16*size, Memory().Need)
+	require.Equal(t, 16*size, Memory().Cached)
+	require.Equal(t, 8, pool.cacheFiles(engines[0]))
+	SetMemoryLimit(6 * size)
+	require.Equal(t, 3, pool.cacheFiles(engines[0]))
+	require.Eventually(t, func() bool {
+		return loadedFiles(engines[0]) == 3 && loadedFiles(engines[1]) == 3
+	}, 5*time.Second, 5*time.Millisecond)
+	require.Equal(t, 6*size, Memory().Cached)
+	SetMemoryLimit(2 * size)
+	require.Equal(t, 2, pool.cacheFiles(engines[1]))
+	require.Equal(t, keys, quoteKeys(readAll(t, engines[1])))
+	require.LessOrEqual(t, loadedFiles(engines[1]), 2)
+	{
+		database, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
+			FileSize: 64 * QuoteSize, Compression: CompressionNone, CacheFiles: 8})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, 24*size, Memory().Need)
+		require.Equal(t, 2, pool.cacheFiles(internalOf(database)))
+		freeFunc()
+	}
+	SetMemoryLimit(0)
+	require.Equal(t, 8, pool.cacheFiles(engines[1]))
+	require.Equal(t, keys, quoteKeys(readAll(t, engines[1])))
+	require.Equal(t, 8, loadedFiles(engines[1]))
+}
+
 func TestNew_Config(t *testing.T) {
 	{
 		path := filepath.Join(t.TempDir(), "db")
@@ -2343,14 +2424,11 @@ func TestRead_Prefetch(t *testing.T) {
 		for worker, result := range results {
 			require.Equal(t, keys[min(worker%4/2, 1):], result)
 		}
-		engine := internalOf(database)
-		engine.prefetchers.Wait()
-		engine.cache.Lock()
-		if engine.packer != nil {
-			require.LessOrEqual(t, len(engine.packer.buffers), 8)
-			require.LessOrEqual(t, len(engine.packer.prefetch), 4)
-		}
-		engine.cache.Unlock()
+		internalOf(database).prefetchers.Wait()
+		status := Memory()
+		require.LessOrEqual(t, loadedFiles(internalOf(database)), 8)
+		require.LessOrEqual(t, status.Free, 2*int64(HeaderSize+64*QuoteSize))
+		require.LessOrEqual(t, status.Scratch, ScratchBuffers)
 		require.NoError(t, database.Write(MakeSlice(makeQuotes(2, 5))))
 		require.Equal(t, len(keys)+2, len(readAll(t, database)))
 		freeFunc()
@@ -2882,7 +2960,7 @@ func TestWrite_Packing(t *testing.T) {
 		defer freeFunc()
 		require.NoError(t, err)
 		require.NoError(t, database.Write(MakeSlice(makeQuotes(keys...))))
-		require.Equal(t, max(min(4, runtime.GOMAXPROCS(0)), 1), cap(internalOf(database).slots))
+		require.Equal(t, max(runtime.GOMAXPROCS(0), 1), Memory().Slots)
 		require.NoError(t, database.Write(MakeSlice(makeQuotes(3, 5, 7))))
 		require.NoError(t, database.Sync())
 		require.Equal(t, expected, quoteKeys(readAll(t, database)))

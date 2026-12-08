@@ -32,6 +32,9 @@ type GenerateFunc = latest.GenerateFunc
 // Logger receives warnings and background errors; see [types.Logger].
 type Logger = types.Logger
 
+// MemoryStatus tells the memory that the open databases of the process share; see [Memory].
+type MemoryStatus = latest.MemoryStatus
+
 // Mode tells [New] how to open a database.
 type Mode = types.Mode
 
@@ -83,6 +86,9 @@ const (
 	DefaultFileSize = latest.DefaultFileSize
 	// DefaultJournalSize is the default size at which the journal is checkpointed.
 	DefaultJournalSize = latest.DefaultJournalSize
+	// DefaultMemoryLimit is the default limit of the memory of the unpacked files of all open
+	// databases, 1 GiB; see [SetMemoryLimit].
+	DefaultMemoryLimit = latest.DefaultMemoryLimit
 	// FilterColumns turns every 8-byte field into a column of differences before packing.
 	FilterColumns = latest.FilterColumns
 	// FilterKeyColumn makes a column of key differences, then the fields record by record.
@@ -197,6 +203,13 @@ func MakeSlice[T any](items []T) Slice {
 	return types.MakeSlice(items)
 }
 
+// Memory returns the memory that the open databases of the process share: the limit, what the
+// open databases would take with full caches, the unpacked files they hold now and the buffers
+// kept for reuse. Databases of format 5 keep their own memory and are not counted.
+func Memory() MemoryStatus {
+	return latest.Memory()
+}
+
 // NewUUID returns a new random UUID.
 func NewUUID() (UUID, error) {
 	return types.NewUUID()
@@ -209,6 +222,18 @@ func NilFreeFunc() {
 // ParseUUID parses the text form of a UUID; a zero UUID is refused.
 func ParseUUID(text string) (UUID, error) {
 	return types.ParseUUID(text)
+}
+
+// SetMemoryLimit sets the most memory the unpacked files of all open databases of the process may
+// take, in bytes; zero or less means no limit. The databases share one pool: while they need less
+// than the limit (CacheFiles files each), every one keeps its whole cache. Over the limit every
+// database keeps its part of the limit, in proportion to its need, but at least two files, and
+// reads ahead less. The limit is soft: a read never waits for memory; the database that reads
+// gives back its oldest files at once, the others in the background. The free buffers kept for
+// reuse stay within a sixteenth of the limit and go when the last database closes. All databases
+// also share the packing slots, one per core.
+func SetMemoryLimit(limit int64) {
+	latest.SetMemoryLimit(limit)
 }
 
 // ValidateConfig checks a configuration without opening a database: no negative sizes, a

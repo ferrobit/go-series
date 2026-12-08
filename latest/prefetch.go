@@ -40,7 +40,12 @@ func (self *database) lockWrite() {
 }
 
 func (self *database) prefetchNext(index int) {
-	next, count := index+1, self.config.Prefetch
+	next, count, limit := index+1, self.config.Prefetch, pool.cacheFiles(self)
+	if limit < max(self.config.CacheFiles, 1) {
+		// NOTE: Over the memory limit a read-ahead deeper than half of the share of the
+		// database evicts the files it has unpacked before they are read.
+		count = min(count, limit/2)
+	}
 	if count <= 0 || next >= len(self.files) {
 		return
 	}
@@ -62,7 +67,7 @@ func (self *database) prefetchNext(index int) {
 		} else if !file.packed {
 			// NOTE: The hint is advisory; a failed madvise only loses the read-ahead.
 			adviseData(file.data[:file.offset+file.count*self.config.RecordSize])
-		} else if self.config.CacheFiles > count {
+		} else if limit > count {
 			self.prefetchPacked(file)
 		}
 	}
@@ -75,21 +80,14 @@ func (self *database) prefetchPacked(file *dataFile) {
 		return
 	}
 	packer := self.getPacker()
-	data, packed := self.takeBuffer(), []byte(nil)
-	if length := len(packer.prefetch); length != 0 {
-		packed, packer.prefetch = packer.prefetch[length-1], packer.prefetch[:length-1]
-	}
+	data, packed := self.takeBuffer(), pool.takeScratch()
 	self.loading = append(self.loading, file.name)
 	self.prefetchers.Go(func() {
 		// NOTE: Decoding runs without the cache lock so readers keep using loaded files.
 		err := self.report(self.unpackRecords(file, &packed, data))
+		pool.putScratch(packed)
 		self.cache.Lock()
 		defer self.cache.Unlock()
-		// NOTE: Like the pool of buffers, the pool of packed buffers keeps no more than one
-		// read-ahead needs; what parallel reads took more goes to the garbage collector.
-		if len(packer.prefetch) < max(self.config.CacheFiles/2, 1) {
-			packer.prefetch = append(packer.prefetch, packed)
-		}
 		self.loading = slices.DeleteFunc(self.loading, func(name uint64) bool {
 			return name == file.name
 		})

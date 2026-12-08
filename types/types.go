@@ -84,8 +84,8 @@ type Config struct {
 	// CompressionDelay is the time a changed full file waits before it is packed, 5 seconds by
 	// default, so that close writes into one file pack it once.
 	CompressionDelay time.Duration `toml:"compression_delay"`
-	// CacheFiles is the number of unpacked files kept in memory, 16 by default. Up to as many
-	// files, but not more than the cores, are packed in parallel.
+	// CacheFiles is the number of unpacked files kept in memory, 16 by default; all open
+	// databases together keep no more than the memory limit of package series allows.
 	CacheFiles int `toml:"cache_files"`
 	// Journal is "none" (the default) or "sync": every change goes to a write-ahead journal
 	// first and survives a crash or a power loss.

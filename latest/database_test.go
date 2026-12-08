@@ -2325,11 +2325,11 @@ func TestRead_Prefetch(t *testing.T) {
 		require.NoError(t, database.Sync())
 		evictDatabase(t, internalOf(database))
 		var group sync.WaitGroup
-		results := make([][]uint64, 4)
+		results := make([][]uint64, 16)
 		for worker := range results {
 			group.Go(func() {
 				target := make([]testTick, 50)
-				for key := uint64(worker); ; key = target[len(target)-1].Time.Microsecond() + 1 {
+				for key := uint64(worker % 4); ; key = target[len(target)-1].Time.Microsecond() + 1 {
 					if count, err := database.Read(key, MakeSlice(target)); err != nil || count == 0 {
 						return
 					} else {
@@ -2341,8 +2341,16 @@ func TestRead_Prefetch(t *testing.T) {
 		}
 		group.Wait()
 		for worker, result := range results {
-			require.Equal(t, keys[min(worker/2, 1):], result)
+			require.Equal(t, keys[min(worker%4/2, 1):], result)
 		}
+		engine := internalOf(database)
+		engine.prefetchers.Wait()
+		engine.cache.Lock()
+		if engine.packer != nil {
+			require.LessOrEqual(t, len(engine.packer.buffers), 8)
+			require.LessOrEqual(t, len(engine.packer.prefetch), 4)
+		}
+		engine.cache.Unlock()
 		require.NoError(t, database.Write(MakeSlice(makeQuotes(2, 5))))
 		require.Equal(t, len(keys)+2, len(readAll(t, database)))
 		freeFunc()

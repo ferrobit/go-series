@@ -357,9 +357,13 @@ func (self *database) unpackRecords(file *dataFile, packed *[]byte, data []byte)
 	return nil
 }
 
+// NOTE: Parallel reads take more buffers than the cache holds; the pool keeps no more than the
+// cache, the rest goes to the garbage collector.
 func (self *database) putBuffer(buffer []byte) {
 	packer := self.getPacker()
-	packer.buffers = append(packer.buffers, buffer)
+	if len(packer.buffers) < max(self.config.CacheFiles, 1) {
+		packer.buffers = append(packer.buffers, buffer)
+	}
 	packer.loaded--
 }
 

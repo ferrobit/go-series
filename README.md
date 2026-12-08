@@ -251,6 +251,10 @@ refused, so it has to be created again.
   `CacheFiles` files, but not more than the cores, are packed at once. A write into a file that is
   being packed, its eviction, `Sync` and `Free` wait for it. misa77ec `best` needs about 90 MB of
   memory for each file packed at once.
+- Memory of an open database: up to `CacheFiles` unpacked files, a pool of as many free buffers
+  and up to `CacheFiles / 2` buffers of packed files for the read-ahead. Parallel reads may take
+  more for a while; what they took beyond the pools goes to the garbage collector. `Free` gives
+  all of it back.
 
 ## Performance
 Records of 24 bytes (`uint64` key and two `float64`), sequential keys, a database of 64 files.

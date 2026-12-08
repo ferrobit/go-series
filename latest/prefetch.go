@@ -85,7 +85,11 @@ func (self *database) prefetchPacked(file *dataFile) {
 		err := self.report(self.unpackRecords(file, &packed, data))
 		self.cache.Lock()
 		defer self.cache.Unlock()
-		packer.prefetch = append(packer.prefetch, packed)
+		// NOTE: Like the pool of buffers, the pool of packed buffers keeps no more than one
+		// read-ahead needs; what parallel reads took more goes to the garbage collector.
+		if len(packer.prefetch) < max(self.config.CacheFiles/2, 1) {
+			packer.prefetch = append(packer.prefetch, packed)
+		}
 		self.loading = slices.DeleteFunc(self.loading, func(name uint64) bool {
 			return name == file.name
 		})

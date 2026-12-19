@@ -3002,3 +3002,59 @@ func TestWrite_RecordSize(t *testing.T) {
 	require.Equal(t, 2, count)
 	require.Equal(t, keys[2:4], buffer)
 }
+
+// NOTE: Readers of a packed database with a small cache unpack and copy files at the same time,
+// every file pinned while it is read: each gets its records whole while the others make the
+// cache trim (run with -race).
+func TestRead_ParallelUnpack(t *testing.T) {
+	keys := make([]uint64, 6000)
+	for index := range keys {
+		keys[index] = uint64(1 + 3*index)
+	}
+	for _, compression := range availableCodecs(CompressionS2, CompressionZstd,
+		CompressionMisa77) {
+		database, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
+			FileSize: 64 * QuoteSize, Compression: compression, CacheFiles: 2, Prefetch: 0})
+		defer freeFunc()
+		require.NoError(t, err)
+		expected := makeQuotes(keys...)
+		require.NoError(t, database.Write(MakeSlice(expected)))
+		require.NoError(t, database.Sync())
+		evictDatabase(t, internalOf(database))
+		var group sync.WaitGroup
+		failures := make([]error, 24)
+		for worker := range failures {
+			group.Go(func() {
+				target := make([]testTick, 40+worker)
+				first := worker * len(keys) / len(failures)
+				for key, at := keys[first], first; ; {
+					count, err := database.Read(key, MakeSlice(target))
+					if err != nil {
+						failures[worker] = err
+						return
+					} else if count == 0 {
+						break
+					} else if !slices.Equal(expected[at:at+count], target[:count]) {
+						failures[worker] = fmt.Errorf("%v: records from %v differ", compression, key)
+						return
+					}
+					at += count
+					key = target[count-1].Time.Microsecond() + 1
+				}
+			})
+		}
+		group.Wait()
+		for _, err := range failures {
+			require.NoError(t, err)
+		}
+		engine := internalOf(database)
+		engine.cache.Lock()
+		for index := range engine.files {
+			require.Zero(t, engine.files[index].readers, compression)
+		}
+		require.Empty(t, engine.loading, compression)
+		engine.cache.Unlock()
+		require.LessOrEqual(t, loadedFiles(engine), 2, compression)
+		freeFunc()
+	}
+}

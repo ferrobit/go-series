@@ -58,6 +58,7 @@ type dataFile struct {
 	packed   bool
 	touched  bool
 	used     uint64
+	readers  int // NOTE: Readers copying from data: the cache keeps the file (pinFile).
 	data     []byte
 	freeFunc FreeFunc
 }

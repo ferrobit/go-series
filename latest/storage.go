@@ -409,7 +409,7 @@ func (self *database) trimCache() error {
 	for limit := pool.cacheFiles(self); self.packer.loaded > limit; {
 		victim := -1
 		for index := range self.files {
-			if file := &self.files[index]; file.packed && file.data != nil &&
+			if file := &self.files[index]; file.packed && file.data != nil && file.readers == 0 &&
 				(victim < 0 || file.used < self.files[victim].used) {
 				victim = index
 			}

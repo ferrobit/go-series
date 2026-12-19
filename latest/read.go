@@ -2,6 +2,7 @@ package latest
 
 import (
 	"fmt"
+	"slices"
 )
 
 func (self *database) Read(key uint64, target Slice) (int, error) {
@@ -58,22 +59,64 @@ func (self *database) read(key uint64, target Slice) (int, error) {
 	return result, nil
 }
 
+// NOTE: A packed file is unpacked and its records are copied without the cache lock, so readers
+// of other files go on at the same time; the file is pinned while it is read, so no trim takes
+// it away.
 func (self *database) readFile(file *dataFile, key uint64, buffer []byte) (int, error) {
 	if file.count == 0 {
 		return 0, nil
 	} else if file.packed {
-		self.cache.Lock()
-		defer self.cache.Unlock()
-		if err := self.loadFile(file); err != nil {
+		if err := self.pinFile(file); err != nil {
 			return 0, fmt.Errorf("failed to load data file: %w", err)
 		}
-		defer func() { _ = self.report(self.trimCache()) }()
+		defer self.unpinFile(file)
 	}
 	recordSize, records := self.config.RecordSize, self.records(file)
 	position := self.searchRecord(records, file.count, key)
 	count := min(file.count-position, len(buffer)/recordSize)
 	copy(buffer, records[position*recordSize:(position+count)*recordSize])
 	return count, nil
+}
+
+// NOTE: pinFile makes the records of a packed file ready and pins it (unpinFile): a file being
+// unpacked by another reader or a prefetcher is waited for, else the reader unpacks it itself
+// without the cache lock.
+func (self *database) pinFile(file *dataFile) error {
+	self.cache.Lock()
+	defer self.cache.Unlock()
+	packer := self.getPacker()
+	for file.data == nil {
+		if slices.Contains(self.loading, file.name) {
+			self.loaded.Wait()
+			continue
+		}
+		self.loading = append(self.loading, file.name)
+		data, packed := self.takeBuffer(), pool.takeScratch()
+		self.cache.Unlock()
+		err := self.unpackRecords(file, &packed, data)
+		pool.putScratch(packed)
+		self.cache.Lock()
+		if index := slices.Index(self.loading, file.name); index >= 0 {
+			self.loading = slices.Delete(self.loading, index, index+1)
+		}
+		self.loaded.Broadcast()
+		if err != nil {
+			self.putBuffer(data)
+			return err
+		}
+		file.data = data
+	}
+	packer.clock++
+	file.used, file.readers = packer.clock, file.readers+1
+	return nil
+}
+
+// NOTE: unpinFile lets the cache trim a file read again.
+func (self *database) unpinFile(file *dataFile) {
+	self.cache.Lock()
+	defer self.cache.Unlock()
+	file.readers--
+	_ = self.report(self.trimCache())
 }
 
 func (self *database) searchRecord(data []byte, count int, key uint64) int {

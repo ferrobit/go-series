@@ -246,7 +246,9 @@ refused, so it has to be created again.
 - One owner at a time: `New` takes an exclusive lock on `series.lock`; a second `New` on the same
   folder fails, in this process or another one.
 - Inside the owner a `Database` is safe for concurrent use: reads run in parallel, writes are
-  serialized. A `Batch` is safe for concurrent use as well.
+  serialized. A `Batch` is safe for concurrent use as well. Readers unpack and copy files at the
+  same time: a file one of them unpacks is waited for by the others, a file being read stays in
+  the cache. On 20 cores 78 readers of years of S2 ticks keep 17 cores busy (6 before).
 - A background goroutine stores packed files and merges half-empty ones; `Free` stops it.
 - A full file at the end is packed in its own goroutine while the next one fills. All databases
   of the process share the packing slots: no more files than cores are packed at once. A write

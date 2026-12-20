@@ -14,6 +14,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unsafe"
 
@@ -124,6 +125,10 @@ func crashDatabase(engine *database) {
 		}
 	}
 	engine.files = nil
+	// NOTE: A crash ends the process: no pack of it lands later over the files of the next owner,
+	// and the shared pool forgets it.
+	engine.storers.Wait()
+	pool.leave(engine)
 	engine.unlockDatabase()
 }
 
@@ -1607,6 +1612,54 @@ func TestJournal_Crash(t *testing.T) {
 		require.Equal(t, expected(), readAll(t, reader))
 		freeFunc()
 	}
+}
+
+func TestJournal_CrashPacking(t *testing.T) {
+	// NOTE: Not parallel: the test hands out the packing slots of the shared pool.
+	synctest.Test(t, func(t *testing.T) {
+		slots, databases := make(chan *storeSlot, 1), Memory().Databases
+		pool.mutex.Lock()
+		saved := pool.slots
+		pool.slots = slots
+		pool.mutex.Unlock()
+		defer func() {
+			pool.mutex.Lock()
+			pool.slots = saved
+			pool.mutex.Unlock()
+		}()
+		path := t.TempDir()
+		database, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize,
+			FileSize: 4 * QuoteSize, Compression: CompressionS2, CompressionDelay: time.Hour,
+			Journal: JournalSync})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.NoError(t, database.Write(MakeSlice(makeQuotes(1, 2, 3, 4, 5))))
+		crashed := make(chan struct{})
+		go func() {
+			crashDatabase(internalOf(database))
+			close(crashed)
+		}()
+		synctest.Wait()
+		select {
+		case <-crashed:
+		default:
+			// NOTE: The crash waits for the pack of the full file, which waits for a slot.
+			slots <- &storeSlot{}
+			<-crashed
+		}
+		recovered, freeFunc, err := New(path, ModeReadWrite, Config{Compression: CompressionNone})
+		defer freeFunc()
+		require.NoError(t, err)
+		select {
+		case slots <- &storeSlot{}:
+			// NOTE: A pack left by the crash lands now, over the reopened file.
+			synctest.Wait()
+		default:
+		}
+		require.NoError(t, recovered.Check())
+		require.Equal(t, []uint64{1, 2, 3, 4, 5}, quoteKeys(readAll(t, recovered)))
+		require.Equal(t, databases+1, Memory().Databases)
+	})
 }
 
 func TestJournal_Foreign(t *testing.T) {

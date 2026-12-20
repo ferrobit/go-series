@@ -78,6 +78,7 @@ func stressSum(key, generation uint64) uint64 {
 }
 
 func TestStress_Random(t *testing.T) {
+	t.Parallel()
 	seed := *stressFlags.seed
 	if seed == 0 {
 		seed = rand.Uint64()
@@ -103,6 +104,7 @@ func TestStress_Random(t *testing.T) {
 }
 
 func TestStressMT_Random(t *testing.T) {
+	t.Parallel()
 	seed := *stressFlags.seed
 	if seed == 0 {
 		seed = rand.Uint64()

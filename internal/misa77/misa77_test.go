@@ -32,6 +32,7 @@ func compressLevel(t *testing.T, source []byte, level int) []byte {
 }
 
 func TestBound_Levels(t *testing.T) {
+	t.Parallel()
 	for level := range 15 {
 		bound, err := Bound(1024, level)
 		if ValidLevel(level) {
@@ -46,6 +47,7 @@ func TestBound_Levels(t *testing.T) {
 }
 
 func TestCompress_RoundTrip(t *testing.T) {
+	t.Parallel()
 	source := makeTicks(20_000)
 	for _, level := range []int{1, 2, 3, 4, 5, 6, 11, 12, 13} {
 		packed := compressLevel(t, source, level)
@@ -60,6 +62,7 @@ func TestCompress_RoundTrip(t *testing.T) {
 }
 
 func TestCompress_Empty(t *testing.T) {
+	t.Parallel()
 	for _, level := range []int{LevelFirst, LevelLast, EntropyLevelLast} {
 		packed := compressLevel(t, nil, level)
 		target, err := Decompress(nil, packed)
@@ -69,6 +72,7 @@ func TestCompress_Empty(t *testing.T) {
 }
 
 func TestCompress_ShortTarget(t *testing.T) {
+	t.Parallel()
 	source := makeTicks(100)
 	{
 		_, err := Compress(make([]byte, 10), source, LevelLast)
@@ -81,6 +85,7 @@ func TestCompress_ShortTarget(t *testing.T) {
 }
 
 func TestDecompress_Corrupt(t *testing.T) {
+	t.Parallel()
 	source := makeTicks(5_000)
 	for _, level := range []int{3, LevelLast, EntropyLevelLast} {
 		packed := compressLevel(t, source, level)

@@ -17,6 +17,7 @@ type testTick struct {
 }
 
 func TestCompressions_Codecs(t *testing.T) {
+	t.Parallel()
 	require.Equal(t, []string{CompressionNone, CompressionS2, CompressionZstd, CompressionMisa77,
 		CompressionMisa77EC}, Compressions())
 	require.Contains(t, []string{CompressionMisa77EC, CompressionS2}, DefaultCompression())
@@ -46,6 +47,7 @@ func TestMemory_Limit(t *testing.T) {
 }
 
 func TestNew_Versions(t *testing.T) {
+	t.Parallel()
 	size := int(unsafe.Sizeof(testTick{}))
 	{
 		path := filepath.Join(t.TempDir(), "db")

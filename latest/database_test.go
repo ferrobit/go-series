@@ -668,6 +668,7 @@ func TestBatch_Allocations(t *testing.T) {
 }
 
 func TestBatch_Foreign(t *testing.T) {
+	t.Parallel()
 	first, firstFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize})
 	defer firstFunc()
 	require.NoError(t, err)
@@ -686,6 +687,7 @@ func TestBatch_Foreign(t *testing.T) {
 }
 
 func TestBatch_Write(t *testing.T) {
+	t.Parallel()
 	path := t.TempDir()
 	database, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize,
 		FileSize: 8 * QuoteSize, BatchSize: 4 * QuoteSize, BatchTimeout: time.Hour})
@@ -763,6 +765,7 @@ func TestBatch_Write(t *testing.T) {
 }
 
 func TestBenchmark_Cancel(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, err := Benchmark(ctx, t.TempDir(), BenchmarkOptions{Config: Config{RecordSize: QuoteSize},
@@ -791,6 +794,7 @@ func TestBenchmark_Cancel(t *testing.T) {
 }
 
 func TestBenchmark_Search(t *testing.T) {
+	t.Parallel()
 	for _, compression := range []string{CompressionNone, CompressionS2} {
 		path := t.TempDir()
 		var steps []BenchmarkStep
@@ -854,6 +858,7 @@ func TestBenchmark_Search(t *testing.T) {
 }
 
 func TestCheck_Errors(t *testing.T) {
+	t.Parallel()
 	instance, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
 		FileSize: 4 * QuoteSize, Compression: CompressionNone})
 	defer freeFunc()
@@ -912,6 +917,7 @@ func TestCheck_Errors(t *testing.T) {
 }
 
 func TestCompact_Groups(t *testing.T) {
+	t.Parallel()
 	path := t.TempDir()
 	database, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize,
 		FileSize: 8 * QuoteSize})
@@ -949,6 +955,7 @@ func TestCompact_Groups(t *testing.T) {
 }
 
 func TestCompactor_Idle(t *testing.T) {
+	t.Parallel()
 	path := t.TempDir()
 	engine := &database{}
 	require.NoError(t, engine.internalNew(path, modeNew, Config{RecordSize: QuoteSize,
@@ -968,6 +975,7 @@ func TestCompactor_Idle(t *testing.T) {
 }
 
 func TestCompression_Modes(t *testing.T) {
+	t.Parallel()
 	path := t.TempDir()
 	packed := Config{RecordSize: QuoteSize, FileSize: 64 * QuoteSize,
 		Compression: CompressionZstd, CacheFiles: 1, CompressionDelay: 10 * time.Millisecond}
@@ -1118,6 +1126,7 @@ func TestCompression_Modes(t *testing.T) {
 }
 
 func TestCompression_Misa77(t *testing.T) {
+	t.Parallel()
 	if !misa77.Available {
 		_, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
 			Compression: CompressionMisa77EC})
@@ -1214,6 +1223,7 @@ func TestCompression_Misa77(t *testing.T) {
 }
 
 func TestCompression_S2(t *testing.T) {
+	t.Parallel()
 	path := t.TempDir()
 	config := Config{RecordSize: QuoteSize, FileSize: 64 * QuoteSize, Compression: CompressionS2,
 		CacheFiles: 2}
@@ -1284,6 +1294,7 @@ func TestCompression_S2(t *testing.T) {
 }
 
 func TestDatabase_Concurrent(t *testing.T) {
+	t.Parallel()
 	database, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
 		FileSize: 4 * QuoteSize})
 	defer freeFunc()
@@ -1342,6 +1353,7 @@ func TestFilter_Allocations(t *testing.T) {
 }
 
 func TestFilter_Database(t *testing.T) {
+	t.Parallel()
 	walk, ticks := makeTickWalk(), make([]testTick, 20000)
 	for index := range ticks {
 		ticks[index] = walk.next()
@@ -1391,6 +1403,7 @@ func TestFilter_Database(t *testing.T) {
 }
 
 func TestFilter_Errors(t *testing.T) {
+	t.Parallel()
 	config := Config{RecordSize: QuoteSize, FileSize: 64 * QuoteSize, Type: "ticks",
 		Filter: FilterKeyColumn, Compression: CompressionS2}
 	{
@@ -1476,6 +1489,7 @@ func TestFilter_Errors(t *testing.T) {
 }
 
 func TestFilter_Layout(t *testing.T) {
+	t.Parallel()
 	records := []uint64{10, 100, 1000, 12, 105, 990, 15, 103, 1000}
 	minus := func(value uint64) uint64 {
 		return -value
@@ -1513,6 +1527,7 @@ func TestFilter_Layout(t *testing.T) {
 }
 
 func TestJournal_Crash(t *testing.T) {
+	t.Parallel()
 	for _, compression := range []string{CompressionNone, CompressionZstd, CompressionS2} {
 		path := t.TempDir()
 		config := Config{RecordSize: QuoteSize, FileSize: 64 * QuoteSize,
@@ -1595,6 +1610,7 @@ func TestJournal_Crash(t *testing.T) {
 }
 
 func TestJournal_Foreign(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	config := Config{RecordSize: QuoteSize, FileSize: 4 * QuoteSize, Journal: JournalSync}
 	foreign, own := filepath.Join(root, "foreign"), filepath.Join(root, "own")
@@ -1641,6 +1657,7 @@ func TestJournal_Foreign(t *testing.T) {
 }
 
 func TestJournal_Modes(t *testing.T) {
+	t.Parallel()
 	path := t.TempDir()
 	config := Config{RecordSize: QuoteSize, FileSize: 16 * QuoteSize, Compression: CompressionZstd,
 		CompressionDelay: time.Hour, Journal: JournalSync, JournalSize: 4 * QuoteSize}
@@ -1699,6 +1716,7 @@ func TestJournal_Modes(t *testing.T) {
 }
 
 func TestJournal_Overlap(t *testing.T) {
+	t.Parallel()
 	for _, compression := range []string{CompressionNone, CompressionS2} {
 		path := t.TempDir()
 		config := Config{RecordSize: QuoteSize, FileSize: 4 * QuoteSize, Compression: compression,
@@ -1722,6 +1740,7 @@ func TestJournal_Overlap(t *testing.T) {
 }
 
 func TestLevels_Codecs(t *testing.T) {
+	t.Parallel()
 	require.Equal(t, []string{LevelFastest, LevelBetter, LevelBest}, Levels(CompressionS2))
 	require.Equal(t, []string{LevelFastest, LevelDefault, LevelBetter, LevelBest},
 		Levels(CompressionZstd))
@@ -1849,6 +1868,7 @@ func TestMemory_Limit(t *testing.T) {
 }
 
 func TestNew_Config(t *testing.T) {
+	t.Parallel()
 	{
 		path := filepath.Join(t.TempDir(), "db")
 		database, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize})
@@ -1891,6 +1911,7 @@ func TestNew_Config(t *testing.T) {
 }
 
 func TestNew_Identity(t *testing.T) {
+	t.Parallel()
 	{
 		path := filepath.Join(t.TempDir(), "db")
 		config := Config{RecordSize: QuoteSize, FileSize: 4 * QuoteSize, Provider: "dukascopy",
@@ -1970,6 +1991,7 @@ func TestNew_Identity(t *testing.T) {
 }
 
 func TestNew_Legacy(t *testing.T) {
+	t.Parallel()
 	path := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(path, LegacyName), []byte("version = 3\n"),
 		0o644))
@@ -1987,6 +2009,7 @@ func TestNew_Legacy(t *testing.T) {
 }
 
 func TestNew_Lock(t *testing.T) {
+	t.Parallel()
 	path := t.TempDir()
 	database, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize})
 	defer freeFunc()
@@ -2022,6 +2045,7 @@ func TestNew_Lock(t *testing.T) {
 }
 
 func TestNew_Log(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "db")
 	{
 		logger := &testLogger{}
@@ -2065,6 +2089,7 @@ func TestNew_Log(t *testing.T) {
 }
 
 func TestNew_Mode(t *testing.T) {
+	t.Parallel()
 	path := t.TempDir()
 	for _, mode := range []Mode{ModeReadWrite | Mode(os.O_APPEND), ModeAccess,
 		ModeReadOnly | ModeCreate, ModeReadOnly | ModeTruncate, ModeReadWrite | ModeExclusive} {
@@ -2132,6 +2157,7 @@ func TestNew_Mode(t *testing.T) {
 }
 
 func TestNew_Prefetch(t *testing.T) {
+	t.Parallel()
 	auto := min(runtime.NumCPU(), PrefetchS2, DefaultCacheFiles/2)
 	expected := map[string]int{"": auto, CompressionDefault: auto, CompressionNone: PrefetchNone,
 		CompressionS2: auto, CompressionZstd: PrefetchZstd, CompressionMisa77: auto,
@@ -2168,6 +2194,7 @@ func TestNew_Prefetch(t *testing.T) {
 }
 
 func TestNew_Recover(t *testing.T) {
+	t.Parallel()
 	path := t.TempDir()
 	config := Config{RecordSize: QuoteSize, FileSize: 4 * QuoteSize, Compression: CompressionNone}
 	database, freeFunc, err := New(path, modeNew, config)
@@ -2231,6 +2258,7 @@ func TestNew_Recover(t *testing.T) {
 }
 
 func TestNew_Reopen(t *testing.T) {
+	t.Parallel()
 	path := t.TempDir()
 	database, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize,
 		FileSize: 4 * QuoteSize})
@@ -2262,6 +2290,7 @@ func TestNew_Reopen(t *testing.T) {
 }
 
 func TestNew_Version(t *testing.T) {
+	t.Parallel()
 	path := t.TempDir()
 	config := []byte("file_size = 96\nrecord_size = 24\n")
 	require.NoError(t, os.WriteFile(filepath.Join(path, ConfigName), config, 0o644))
@@ -2317,10 +2346,12 @@ func TestRead_Allocations(t *testing.T) {
 }
 
 func TestRead_Foreign(t *testing.T) {
+	t.Parallel()
 	testForeign(t, Config{Compression: CompressionNone}, HeaderMagic)
 }
 
 func TestRead_ForeignPacked(t *testing.T) {
+	t.Parallel()
 	testForeign(t, Config{Compression: CompressionS2}, S2Magic)
 }
 
@@ -2436,6 +2467,7 @@ func TestRead_Prefetch(t *testing.T) {
 }
 
 func TestRead_Quotes(t *testing.T) {
+	t.Parallel()
 	database, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
 		FileSize: 4 * QuoteSize})
 	defer freeFunc()
@@ -2486,6 +2518,7 @@ func TestRead_Quotes(t *testing.T) {
 }
 
 func TestStatus_Closed(t *testing.T) {
+	t.Parallel()
 	path := t.TempDir()
 	instance, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize,
 		FileSize: 4 * QuoteSize, Compression: CompressionNone})
@@ -2535,6 +2568,7 @@ func TestStatus_Closed(t *testing.T) {
 }
 
 func TestStatus_Files(t *testing.T) {
+	t.Parallel()
 	{
 		path := t.TempDir()
 		instance, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize,
@@ -2595,6 +2629,7 @@ func TestStatus_Files(t *testing.T) {
 }
 
 func TestStatus_Skipped(t *testing.T) {
+	t.Parallel()
 	path := t.TempDir()
 	instance, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize,
 		FileSize: 4 * QuoteSize, Compression: CompressionNone})
@@ -2636,6 +2671,7 @@ func TestStatus_Skipped(t *testing.T) {
 }
 
 func TestSync_Files(t *testing.T) {
+	t.Parallel()
 	path := t.TempDir()
 	instance, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize,
 		FileSize: 4 * QuoteSize})
@@ -2664,6 +2700,7 @@ func TestSync_Files(t *testing.T) {
 }
 
 func TestValidateConfig_Values(t *testing.T) {
+	t.Parallel()
 	require.NoError(t, ValidateConfig(DefaultConfig()))
 	require.NoError(t, ValidateConfig(Config{}))
 	require.Equal(t, DefaultCompression(), DefaultConfig().Compression)
@@ -2698,6 +2735,7 @@ func TestWrite_Allocations(t *testing.T) {
 }
 
 func TestWrite_Errors(t *testing.T) {
+	t.Parallel()
 	database, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize})
 	defer freeFunc()
 	require.NoError(t, err)
@@ -2709,6 +2747,7 @@ func TestWrite_Errors(t *testing.T) {
 }
 
 func TestWrite_Failures(t *testing.T) {
+	t.Parallel()
 	prepare := func(keys ...uint64) (Database, FreeFunc, string) {
 		path := t.TempDir()
 		database, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize,
@@ -2756,6 +2795,7 @@ func TestWrite_Failures(t *testing.T) {
 }
 
 func TestWrite_HeaderCount(t *testing.T) {
+	t.Parallel()
 	path := t.TempDir()
 	config := Config{RecordSize: QuoteSize, FileSize: 4 * QuoteSize, Compression: CompressionNone}
 	instance, freeFunc, err := New(path, modeNew, config)
@@ -2802,6 +2842,7 @@ func TestWrite_HeaderCount(t *testing.T) {
 }
 
 func TestWrite_Insert(t *testing.T) {
+	t.Parallel()
 	path := t.TempDir()
 	database, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize,
 		FileSize: 4 * QuoteSize})
@@ -2857,10 +2898,12 @@ func TestWrite_Insert(t *testing.T) {
 }
 
 func TestWrite_Merge(t *testing.T) {
+	t.Parallel()
 	testMerge(t, Config{Compression: CompressionNone})
 }
 
 func TestWrite_MergePacked(t *testing.T) {
+	t.Parallel()
 	testMerge(t, Config{Compression: CompressionZstd, CacheFiles: 2})
 }
 
@@ -2927,6 +2970,7 @@ func testMerge(t *testing.T, config Config) {
 }
 
 func TestWrite_MqlRates(t *testing.T) {
+	t.Parallel()
 	size := int(unsafe.Sizeof(testMqlRate{}))
 	database, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: size, FileSize: 4 * size})
 	defer freeFunc()
@@ -2987,6 +3031,7 @@ func TestWrite_Packing(t *testing.T) {
 }
 
 func TestWrite_RecordSize(t *testing.T) {
+	t.Parallel()
 	database, freeFunc, err := New(t.TempDir(), modeNew,
 		Config{RecordSize: KeySize, FileSize: 3 * KeySize})
 	defer freeFunc()
@@ -3007,6 +3052,7 @@ func TestWrite_RecordSize(t *testing.T) {
 // every file pinned while it is read: each gets its records whole while the others make the
 // cache trim (run with -race).
 func TestRead_ParallelUnpack(t *testing.T) {
+	t.Parallel()
 	keys := make([]uint64, 6000)
 	for index := range keys {
 		keys[index] = uint64(1 + 3*index)

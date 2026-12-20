@@ -19,6 +19,7 @@ type testRate struct {
 }
 
 func TestMakeRawSlice_Sizes(t *testing.T) {
+	t.Parallel()
 	size := int(unsafe.Sizeof(testTick{}))
 	{
 		slice := MakeRawSlice(make([]byte, 3*size+1), size)
@@ -41,6 +42,7 @@ func TestMakeRawSlice_Sizes(t *testing.T) {
 }
 
 func TestMakeSlice_Types(t *testing.T) {
+	t.Parallel()
 	size := int(unsafe.Sizeof(testTick{}))
 	{
 		slice := MakeSlice(make([]testTick, 2))
